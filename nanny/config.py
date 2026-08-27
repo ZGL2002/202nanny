@@ -1,0 +1,59 @@
+import os
+from dataclasses import dataclass
+
+from dotenv import dotenv_values
+
+from .errors import NannyError
+
+
+@dataclass
+class Settings:
+    llm_base_url: str = "https://open.bigmodel.cn/api/paas/v4"
+    llm_api_key: str = ""
+    llm_model: str = "glm-4-flash"
+    embedding_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    embedding_api_key: str = ""
+    embedding_model: str = "text-embedding-v4"
+    embedding_dim: int = 1024
+    chunk_size: int = 600
+    chunk_overlap: int = 100
+    top_k: int = 5
+    data_dir: str = "./data"
+
+    @classmethod
+    def load(cls, env_file: str = ".env") -> "Settings":
+        file_env = dotenv_values(env_file) if os.path.exists(env_file) else {}
+
+        def get(name: str, default: str) -> str:
+            v = os.environ.get(name) or file_env.get(name)
+            if v is None or v.strip() == "":
+                return default
+            return v.strip()
+
+        def get_int(name: str, default: int) -> int:
+            raw = os.environ.get(name) or file_env.get(name)
+            if raw is None or raw.strip() == "":
+                return default
+            return int(raw)
+
+        s = cls()
+        s.llm_base_url = get("LLM_BASE_URL", s.llm_base_url)
+        s.llm_api_key = get("LLM_API_KEY", s.llm_api_key)
+        s.llm_model = get("LLM_MODEL", s.llm_model)
+        s.embedding_base_url = get("EMBEDDING_BASE_URL", s.embedding_base_url)
+        s.embedding_api_key = get("EMBEDDING_API_KEY", s.embedding_api_key)
+        s.embedding_model = get("EMBEDDING_MODEL", s.embedding_model)
+        s.embedding_dim = get_int("EMBEDDING_DIM", s.embedding_dim)
+        s.chunk_size = get_int("CHUNK_SIZE", s.chunk_size)
+        s.chunk_overlap = get_int("CHUNK_OVERLAP", s.chunk_overlap)
+        s.top_k = get_int("TOP_K", s.top_k)
+        s.data_dir = get("DATA_DIR", s.data_dir)
+
+        missing = [
+            n for n, v in (("LLM_API_KEY", s.llm_api_key), ("EMBEDDING_API_KEY", s.embedding_api_key)) if not v
+        ]
+        if missing:
+            raise NannyError(
+                f"缺少 API Key,请在 .env 中配置:{'、'.join(missing)}(参考 .env.example)"
+            )
+        return s
