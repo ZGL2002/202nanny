@@ -23,6 +23,7 @@
 | Embedding | 阿里 DashScope OpenAI 兼容接口的千问系模型(默认 `text-embedding-v4`,模型名可配置) |
 | 文档格式 | PDF + Word(.docx) |
 | 架构 | 方案 A:核心库 + Gradio 单体,逻辑与界面解耦 |
+| RAG→agent 演进 | 第一期为固定 RAG 流水线(检索步骤写死,LLM 无工具决策权);下一期再加 GLM function calling 循环 + 工具注册表,`RagPipeline.query` 注册为首个工具(天气/日志/飞书后续并列追加) |
 
 ## 3. 架构
 
