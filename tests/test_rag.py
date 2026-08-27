@@ -1,0 +1,92 @@
+from types import SimpleNamespace
+
+from nanny.config import Settings
+from nanny.models import Answer, SourceRef
+from nanny.rag import RagPipeline, SYSTEM_PROMPT
+from nanny.vectordb import VectorDB
+from tests.conftest import make_pdf
+
+
+DIM = 8
+
+
+class FakeChat:
+    def __init__(self, reply="生成的答案"):
+        self.reply = reply
+        self.calls = []
+
+    def chat(self, system, user):
+        self.calls.append({"system": system, "user": user})
+        return self.reply
+
+
+class FakeEmbeddings:
+    def __init__(self):
+        self.calls = []
+
+    def embed_texts(self, texts):
+        self.calls.append(list(texts))
+        # 所有序列都返回同一向量:cosine 距离相同,检索结果顺序无关紧要
+        return [[1.0] + [0.0] * (DIM - 1) for _ in texts]
+
+
+def _pipeline(tmp_path):
+    settings = Settings(data_dir=str(tmp_path / "data"))
+    db = VectorDB(path=str(tmp_path / "chroma"), dim=DIM)
+    chat = FakeChat()
+    emb = FakeEmbeddings()
+    return RagPipeline(settings, chat, emb, db), chat, emb, db
+
+
+def test_ingest_report_and_archive(tmp_path):
+    pipe, chat, emb, db = _pipeline(tmp_path)
+    pdf = make_pdf(tmp_path, ["alpha beta gamma " * 40, "second page text " * 40])
+    report = pipe.ingest(pdf)
+    assert report.source == "sample.pdf"
+    assert report.n_chunks >= 1
+    assert report.n_chars > 0
+    assert db.count() == report.n_chunks
+    assert (tmp_path / "data" / "uploads" / "sample.pdf").exists()
+
+
+def test_reingest_no_duplicates(tmp_path):
+    pipe, *_ = _pipeline(tmp_path)
+    pdf = make_pdf(tmp_path, ["alpha beta gamma " * 40])
+    r1 = pipe.ingest(pdf)
+    r2 = pipe.ingest(pdf)
+    assert r1.n_chunks == r2.n_chunks
+    sources = {s["source"]: s["n_chunks"] for s in pipe.db.list_sources()}
+    assert sources["sample.pdf"] == r2.n_chunks
+
+
+def test_query_builds_prompt_with_context(tmp_path):
+    pipe, chat, emb, db = _pipeline(tmp_path)
+    pdf = make_pdf(tmp_path, ["alpha beta gamma " * 40])
+    pipe.ingest(pdf)
+    ans = pipe.query("论文讲了什么?", history=[("上一问", "上一答")])
+    assert isinstance(ans, Answer)
+    assert ans.text == "生成的答案"
+    assert len(chat.calls) == 1
+    call = chat.calls[0]
+    assert call["system"] == SYSTEM_PROMPT
+    assert "alpha beta gamma" in call["user"]
+    assert "出处" in call["user"]
+    assert "上一问" in call["user"]  # 历史进入提示词
+    assert "论文讲了什么?" in call["user"]
+    assert ans.sources and all(isinstance(s, SourceRef) for s in ans.sources)
+
+
+def test_query_dedups_sources(tmp_path):
+    pipe, *_ = _pipeline(tmp_path)
+    pdf = make_pdf(tmp_path, ["alpha " * 100, "beta " * 100])
+    pipe.ingest(pdf)
+    ans = pipe.query("问题", k=5)
+    assert [s.source for s in ans.sources] == ["sample.pdf"]
+
+
+def test_query_empty_db(tmp_path):
+    pipe, chat, *_ = _pipeline(tmp_path)
+    ans = pipe.query("任何问题")
+    assert "知识库为空" in ans.text
+    assert ans.sources == []
+    assert chat.calls == []  # 未调用 LLM

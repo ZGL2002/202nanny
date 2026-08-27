@@ -43,3 +43,28 @@ def pages_label(pages: list[int], unit: str = "页") -> str:
     if len(pages) == 1:
         return f"{pages[0]}{unit}"
     return f"{pages[0]}-{pages[-1]}{unit}"
+
+
+@dataclass
+class IngestReport:
+    """一次入库的结果。"""
+
+    source: str
+    n_chunks: int
+    n_chars: int
+
+
+@dataclass
+class SourceRef:
+    """回答引用来源。"""
+
+    source: str
+    pages: list[int]
+
+
+@dataclass
+class Answer:
+    """一次问答的结果。"""
+
+    text: str
+    sources: list[SourceRef]
