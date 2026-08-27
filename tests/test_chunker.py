@@ -53,6 +53,16 @@ def test_sentence_boundary_preferred():
         assert body.startswith("第")
 
 
+def test_multi_unit_chunk_respects_size_limit():
+    # 多个短单元拼进同一块时,拼接分隔符也计入长度预算
+    text = "\n\n".join("字" * 100 for _ in range(20))
+    segs = [Segment(text=text, page=1)]
+    chunks = chunk_segments(segs, chunk_size=600, overlap=100)
+    assert len(chunks) > 1
+    for c in chunks:
+        assert len(c.text) <= 600 + 100
+
+
 def test_invalid_overlap():
     with pytest.raises(ValueError):
         chunk_segments([Segment(text="x", page=1)], chunk_size=100, overlap=100)

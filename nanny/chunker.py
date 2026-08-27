@@ -68,7 +68,8 @@ def chunk_segments(
         cur, cur_len, cur_pages = [], 0, set()
 
     for unit, page in units:
-        if cur and cur_len + len(unit) > chunk_size:
+        # len(cur) = 拼接分隔符个数,预算须计入,否则块长可超 chunk_size+overlap
+        if cur and cur_len + len(cur) + len(unit) > chunk_size:
             close()
             cur_pages.add(page)  # close 清空后重新登记本页
         else:
