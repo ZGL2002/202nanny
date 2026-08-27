@@ -26,6 +26,16 @@ class ParsedDoc:
     segments: list[Segment]
 
 
+@dataclass
+class Hit:
+    """一次检索命中。"""
+
+    text: str
+    source: str
+    pages: list[int]
+    distance: float
+
+
 def pages_label(pages: list[int], unit: str = "页") -> str:
     """把页码列表压缩成展示用标签,如 [3,4] -> '3-4'。"""
     if not pages:
