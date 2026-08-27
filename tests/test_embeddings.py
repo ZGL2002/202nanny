@@ -2,7 +2,7 @@ import time
 from types import SimpleNamespace
 
 import httpx
-from openai import RateLimitError
+from openai import AuthenticationError, RateLimitError
 
 from nanny.embeddings import EmbeddingClient
 from nanny.errors import NannyError
@@ -54,3 +54,25 @@ def test_retry_exhausted_raises_nanny(monkeypatch):
         assert False, "应当抛出 NannyError"
     except NannyError as e2:
         assert "Embedding" in str(e2)
+
+
+def test_non_retryable_raises_nanny_without_retry(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    calls = []
+
+    def create(model, input):
+        calls.append(list(input))
+        raise AuthenticationError(
+            message="401 无效 Key",
+            response=httpx.Response(401, request=httpx.Request("POST", "http://t")),
+            body=None,
+        )
+
+    client = SimpleNamespace(embeddings=SimpleNamespace(create=create))
+    e = EmbeddingClient(base_url="http://x", api_key="k", model="m", batch_size=10, client=client)
+    try:
+        e.embed_texts(["a"])
+        assert False, "应当抛出 NannyError"
+    except NannyError as e2:
+        assert "Embedding" in str(e2)
+    assert len(calls) == 1  # 非可重试错误不重试,仅调用一次

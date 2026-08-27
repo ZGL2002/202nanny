@@ -22,8 +22,11 @@ def parse(path: str | Path, chunk_size: int = 600) -> ParsedDoc:
 
 
 def _parse_pdf(p: Path) -> list[Segment]:
-    with pymupdf.open(str(p)) as doc:
-        return [Segment(text=page.get_text(), page=i + 1) for i, page in enumerate(doc)]
+    try:
+        with pymupdf.open(str(p)) as doc:
+            return [Segment(text=page.get_text(), page=i + 1) for i, page in enumerate(doc)]
+    except Exception as e:  # 零字节/损坏的 PDF 会抛 pymupdf 原生英文异常,统一转中文
+        raise NannyError(f"无法打开《{p.name}》,文件可能已损坏") from e
 
 
 def _parse_docx(p: Path, chunk_size: int) -> list[Segment]:

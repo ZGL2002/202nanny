@@ -47,3 +47,14 @@ def test_missing_keys_raise(tmp_path, monkeypatch):
         Settings.load(env_file=str(tmp_path / ".env"))
     assert "LLM_API_KEY" in str(e.value)
     assert "EMBEDDING_API_KEY" in str(e.value)
+
+
+def test_invalid_int_raises_nanny(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "sk-a")
+    monkeypatch.setenv("EMBEDDING_API_KEY", "sk-b")
+    env = tmp_path / ".env"
+    env.write_text("CHUNK_SIZE=abc\n", encoding="utf-8")
+    with pytest.raises(NannyError) as e:  # 两个 Key 均已配置,只有整数解析失败
+        Settings.load(env_file=str(env))
+    assert "CHUNK_SIZE" in str(e.value)
+    assert "abc" in str(e.value)

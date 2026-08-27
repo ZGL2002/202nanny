@@ -34,7 +34,10 @@ class Settings:
             raw = os.environ.get(name) or file_env.get(name)
             if raw is None or raw.strip() == "":
                 return default
-            return int(raw)
+            try:
+                return int(raw)
+            except ValueError as e:
+                raise NannyError(f"配置项 {name} 不是合法整数:{raw!r}") from e
 
         s = cls()
         s.llm_base_url = get("LLM_BASE_URL", s.llm_base_url)

@@ -32,14 +32,19 @@ class EmbeddingClient:
         return out
 
     def _embed_batch(self, batch: list[str]) -> list[list[float]]:
-        for attempt in range(self.max_retries):
+        retries = max(1, self.max_retries)  # max_retries < 1 时至少尝试 1 次
+        for attempt in range(retries):
             try:
                 resp = self._cli.embeddings.create(model=self.model, input=batch)
                 return [d.embedding for d in resp.data]
             except _RETRYABLE as e:
-                if attempt == self.max_retries - 1:
+                if attempt == retries - 1:
                     raise NannyError(
                         f"调用 Embedding 失败({self.model}):请检查网络、API Key 与配额。{e}"
                     ) from e
                 time.sleep(2**attempt)
-        return []  # 不可达
+            except Exception as e:  # 非可重试错误(鉴权失败、参数错误等)不重试,直接转中文异常
+                raise NannyError(
+                    f"调用 Embedding 失败({self.model}):请检查网络、API Key 与配额。{e}"
+                ) from e
+        raise NannyError(f"调用 Embedding 失败({self.model}):请检查网络、API Key 与配额。")  # 不可达

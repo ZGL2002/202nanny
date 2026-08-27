@@ -44,3 +44,13 @@ def test_scanned_pdf_no_text(tmp_path):
     with pytest.raises(NannyError) as e:
         parse(path)
     assert "扫描件" in str(e.value)
+
+
+def test_corrupt_pdf_raises_nanny(tmp_path):
+    # pymupdf 对 "%PDF- garbage" 这类非法内容会抛 FileDataError(英文)
+    path = tmp_path / "broken.pdf"
+    path.write_bytes(b"%PDF- garbage")
+    with pytest.raises(NannyError) as e:
+        parse(path)
+    assert "损坏" in str(e.value)
+    assert "broken.pdf" in str(e.value)
