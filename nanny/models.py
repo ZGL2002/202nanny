@@ -1,0 +1,27 @@
+from dataclasses import dataclass
+
+
+@dataclass
+class Segment:
+    """文档提取出的带页码(PDF)或段号(docx)的文本段。"""
+
+    text: str
+    page: int
+
+
+@dataclass
+class Chunk:
+    """切分后的文本块,pages 为覆盖的页码/段号。"""
+
+    text: str
+    pages: list[int]
+    index: int
+
+
+def pages_label(pages: list[int], unit: str = "页") -> str:
+    """把页码列表压缩成展示用标签,如 [3,4] -> '3-4'。"""
+    if not pages:
+        return "?"
+    if len(pages) == 1:
+        return f"{pages[0]}{unit}"
+    return f"{pages[0]}-{pages[-1]}{unit}"
