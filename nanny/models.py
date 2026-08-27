@@ -18,6 +18,14 @@ class Chunk:
     index: int
 
 
+@dataclass
+class ParsedDoc:
+    """一份文档的解析结果,source 为文件名。"""
+
+    source: str
+    segments: list[Segment]
+
+
 def pages_label(pages: list[int], unit: str = "页") -> str:
     """把页码列表压缩成展示用标签,如 [3,4] -> '3-4'。"""
     if not pages:
