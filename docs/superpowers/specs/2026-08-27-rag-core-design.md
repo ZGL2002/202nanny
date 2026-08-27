@@ -65,7 +65,7 @@ RAG 能力做成独立 Python 包 `nanny/`,Gradio 界面直接 import。未来 a
 │   ├── test_parser.py
 │   ├── test_vectordb.py
 │   └── test_rag.py
-├── data/              # Chroma 持久化目录(git 忽略)
+├── data/              # uploads/ 原稿 + chroma/ 索引(git 忽略)
 ├── docs/superpowers/specs/
 ├── main.py            # 启动入口
 ├── .env.example
@@ -111,6 +111,8 @@ RAG 能力做成独立 Python 包 `nanny/`,Gradio 界面直接 import。未来 a
 - `delete_by_source(source)`
 - `list_sources() -> list[{source, n_chunks}]`
 
+该接口与具体后端解耦(本期 Chroma,后续可加 Milvus 实现切换)。
+
 ### rag.py
 `RagPipeline(settings, 各客户端)`:
 - `ingest(path) -> IngestReport {source, n_chunks, n_chars}`:先 `delete_by_source`(同名重复上传不产生重复块)→ 解析 → 切分 → 向量化 → 入库;
@@ -127,7 +129,7 @@ RAG 能力做成独立 Python 包 `nanny/`,Gradio 界面直接 import。未来 a
 
 ## 6. 数据流
 
-**入库**:上传 → `parser` 按页提取 → `chunker` 切分(600 字/块、100 字重叠,带页码)→ `embeddings` 批量向量化 → `vectordb` 入库。
+**入库**:上传 → 原稿存 `data/uploads/` → `parser` 按页提取 → `chunker` 切分(600 字/块、100 字重叠,带页码)→ `embeddings` 批量向量化 → `vectordb` 入库(`data/chroma/`)。
 
 **问答**:提问 → 问题向量化 → Chroma top-5 → 去重排序拼 prompt → GLM 生成 → UI 展示回答 + 来源(文件名 + 页码)。
 
@@ -147,6 +149,7 @@ RAG 能力做成独立 Python 包 `nanny/`,Gradio 界面直接 import。未来 a
 
 ## 9. 未来拓展(本期不做,仅保证不挡路)
 
+- 向量库迁移:实现同一 `VectorDB` 接口的 Milvus 版本(Milvus Lite 起步,可平滑升级 docker 独立部署);因 `data/uploads/` 保留原稿,迁移时从原稿重新入库即可,无需重新收集论文;
 - 工具化:`RagPipeline.query` 作为 agent 工具注册(天气、美食景点同理);
 - API 层:FastAPI 包裹核心包;
 - 日志监控 + 飞书通知:独立定时任务模块,与 RAG 并列;
