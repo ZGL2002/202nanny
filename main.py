@@ -18,7 +18,9 @@ def main():
     emb = EmbeddingClient(s.embedding_base_url, s.embedding_api_key, s.embedding_model)
     db = VectorDB(path=str(Path(s.data_dir) / "chroma"), dim=s.embedding_dim)
     app = build_app(RagPipeline(s, chat, emb, db))
-    app.launch(server_name="0.0.0.0", server_port=7860)
+    # 登录凭据两项都配置才启用鉴权;留空 = 无鉴权(仅建议可信内网使用)
+    auth = (s.app_username, s.app_password) if s.app_username and s.app_password else None
+    app.launch(server_name="0.0.0.0", server_port=7860, auth=auth)
 
 
 if __name__ == "__main__":

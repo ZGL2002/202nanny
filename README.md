@@ -11,10 +11,16 @@ cp .env.example .env   # 填入 LLM_API_KEY(智谱)与 EMBEDDING_API_KEY(阿里 
 conda run -n nanny python main.py
 ```
 
-浏览器打开 http://<服务器IP>:7860 :「文档库」页上传 PDF/Word 毕业论文并入库;「问答」页提问,回答附文件名与页码。
+浏览器打开 http://<服务器IP>:7860 :「文档库」页上传 PDF/Word 毕业论文并入库;「问答」页提问,回答附文件名、页码与入库版本时间。
+
+## 多人使用(约百人规模)
+
+- `CONCURRENCY`:问答并发数,默认 16,按 API 配额调整;限流自动退避重试(问答与向量化均支持)。
+- `APP_USERNAME` / `APP_PASSWORD`:两项都填即启用网页登录;留空则无鉴权,仅建议可信内网。
+- 重复问题自动命中缓存(问题向量与答案),入库或删除文档后缓存自动失效。
+- 更大规模(多副本部署)需换独立向量库服务:`nanny/vectordb.py` 接口已隔离,后续可加 Milvus 实现;原稿在 `data/uploads/`,可重建索引。
 
 换 LLM/Embedding 供应商:改 `.env` 里的 `*_BASE_URL / *_MODEL`(均走 OpenAI 兼容协议)。
-换向量库:`nanny/vectordb.py` 接口隔离,后续可加 Milvus 实现;原稿在 `data/uploads/`,可重建索引。
 
 ## 开发
 
