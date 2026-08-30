@@ -90,3 +90,17 @@ def test_query_empty_db(tmp_path):
     assert "知识库为空" in ans.text
     assert ans.sources == []
     assert chat.calls == []  # 未调用 LLM
+
+
+def test_no_found_answer_carries_no_sources(tmp_path):
+    # 检索有命中但不相关:LLM 按提示词第 3 条回复"没有找到"时,不应再附检索出处
+    settings = Settings(data_dir=str(tmp_path / "data"))
+    db = VectorDB(path=str(tmp_path / "chroma"), dim=DIM)
+    chat = FakeChat(reply="现有论文库中没有找到相关内容。")
+    emb = FakeEmbeddings()
+    pipe = RagPipeline(settings, chat, emb, db)
+    pdf = make_pdf(tmp_path, ["alpha " * 100])
+    pipe.ingest(pdf)
+    ans = pipe.query("一个完全不相关的问题")
+    assert "没有找到相关内容" in ans.text
+    assert ans.sources == []

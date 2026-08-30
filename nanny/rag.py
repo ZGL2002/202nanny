@@ -9,11 +9,14 @@ from .models import Answer, IngestReport, SourceRef, pages_label
 from .parser import parse
 from .vectordb import VectorDB
 
-SYSTEM_PROMPT = """你是实验室"202保姆"知识助手,基于检索到的毕业论文片段回答问题。
+# 提示词第 3 条钉死的答复句式;query 据此判定"未找到"并隐藏来源,两处共用防止措辞漂移
+NOT_FOUND_PHRASE = "现有论文库中没有找到相关内容"
+
+SYSTEM_PROMPT = f"""你是实验室"202保姆"知识助手,基于检索到的毕业论文片段回答问题。
 规则:
 1. 只依据检索内容回答,不要编造;
 2. 回答末尾不要罗列来源,系统会自动附加;
-3. 检索内容不足以回答时,直接说明"现有论文库中没有找到相关内容";
+3. 检索内容不足以回答时,直接说明"{NOT_FOUND_PHRASE}";
 4. 使用中文,条理清晰。"""
 
 
@@ -64,6 +67,8 @@ class RagPipeline:
         dialogue = "".join(f"问:{q}\n答:{a}\n" for q, a in (history or [])[-3:])
         user = f"检索内容:\n{ctx}\n\n{dialogue}当前问题:{question}"
         text = self.chat.chat(SYSTEM_PROMPT, user)
+        if NOT_FOUND_PHRASE in text:
+            return Answer(text=text, sources=[])
 
         seen: set = set()
         sources: list[SourceRef] = []
