@@ -28,7 +28,7 @@ conda run -n nanny python main.py
 
 - **创建机器人**:群设置 → 群机器人 → 添加「自定义机器人」→ 复制 Webhook 地址填入 `.env` 的 `FEISHU_WEBHOOK_URL`;若机器人开启签名校验,把密钥填入 `FEISHU_SECRET`。`FEISHU_WEBHOOK_URL` 留空则只记本地日志、不推送。
 - **推送事件**:文档入库(含失败)、文档删除、LLM/Embedding API 最终失败、服务启停、资源告警(CPU/GPU 过载、磁盘剩余不足、流量异常)。资源告警连续 3 次超限才触发,恢复时发绿色通知,持续异常每 30 分钟重报。
-- **本地日志**:`LOG_DIR`(默认 `logs/nanny.log`,5MB 轮转 × 3 份)。
+- **本地日志**:`LOG_DIR`(默认 `./logs`,日志文件 `nanny.log`,5MB 轮转 × 3 份)。
 
 巡检间隔与告警阈值均可通过 `.env` 调整:
 
@@ -42,7 +42,7 @@ conda run -n nanny python main.py
 | `MONITOR_CONFIRM_TICKS` | 3 | 连续超限多少轮才告警 |
 | `RESOURCE_REALERT_MINUTES` | 30 | 持续异常的重报间隔(分钟) |
 
-已知局限:`kill -9` 强杀不会发停止通知;GPU 监控需可选安装 `pip install pynvml`(仅支持 NVIDIA 显卡)。
+已知局限:`kill -9` 强杀不会发停止通知;GPU 监控需可选安装 `pip install pynvml`(仅支持 NVIDIA 显卡);资源阈值修改需重启服务生效,重启后告警状态清零、不会补发恢复通知,恢复通知在指标自然回落时触发(验证恢复绿卡可临时设 `CPU_ALERT_PERCENT=1` 等待空闲)。
 
 ## 开发
 

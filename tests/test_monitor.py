@@ -1,6 +1,8 @@
+import json
 import threading
 from pathlib import Path
 
+from nanny.feishu import FeishuClient
 from nanny.monitor import Monitor
 
 
@@ -55,6 +57,19 @@ def test_notifier_returning_false_or_raising_never_propagates(tmp_path):
     assert "飞书推送" in log  # 失败被记为本地 WARNING
 
 
+def test_thread_start_failure_never_propagates(tmp_path, monkeypatch):
+    class BoomThread:  # 模拟线程资源耗尽:Thread 构造即抛 RuntimeError
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr("nanny.monitor.threading.Thread", BoomThread)
+    m = Monitor(FakeNotifier(), log_dir=tmp_path)
+    m.document_ingested("a.pdf", 1, 1)  # 分发失败不应抛异常
+    log = (tmp_path / "nanny.log").read_text(encoding="utf-8")
+    assert "document_ingested" in log  # 本地日志仍写入
+    assert "飞书推送分发异常" in log
+
+
 def test_service_stopped_sends_synchronously(tmp_path):
     notifier = FakeNotifier()
     m = Monitor(notifier, log_dir=tmp_path)
@@ -71,3 +86,38 @@ def test_service_started_lines(tmp_path):
     _, title, lines, _ = notifier.sent[0]
     assert "🟢" in title
     assert any("glm-4-flash" in ln for ln in lines)
+
+
+def test_monitor_with_real_feishu_client(tmp_path, monkeypatch):
+    # 真 FeishuClient 集成:防止将来 send 改参数名而 FakeNotifier 测试全绿、生产 keyword 调用断链
+    class FakeResp:
+        def read(self) -> bytes:
+            return json.dumps({"code": 0}).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    captured = {}
+    done = threading.Event()
+
+    def fake_urlopen(req, timeout=None):
+        captured["req"] = req
+        done.set()
+        return FakeResp()
+
+    monkeypatch.setattr("nanny.feishu.urllib.request.urlopen", fake_urlopen)
+    m = Monitor(FeishuClient("https://open.feishu.cn/open-apis/bot/v2/hook/t"), log_dir=tmp_path)
+    m.document_ingested("real.pdf", 5, 200)
+    assert done.wait(2), "应当异步发送飞书"
+    body = json.loads(captured["req"].data.decode("utf-8"))
+    assert body["msg_type"] == "interactive"
+    assert body["card"]["header"]["template"] == "blue"  # info 级别 → 蓝色 header
+    divs = [e["text"]["content"] for e in body["card"]["elements"] if e["tag"] == "div"]
+    assert any("real.pdf" in d for d in divs)
+    notes = [e for e in body["card"]["elements"] if e["tag"] == "note"]
+    assert notes and "主机: " in notes[0]["elements"][0]["content"]
+    log = (tmp_path / "nanny.log").read_text(encoding="utf-8")
+    assert "document_ingested" in log and "real.pdf" in log

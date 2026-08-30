@@ -46,7 +46,8 @@ def test_card_structure_and_success(monkeypatch):
     divs = [e["text"]["content"] for e in body["card"]["elements"] if e["tag"] == "div"]
     assert divs == ["文件: a.pdf", "原因: 解析失败"]
     notes = [e for e in body["card"]["elements"] if e["tag"] == "note"]
-    assert notes and "主机: " in notes[0]["elements"][0]["content"]  # 脚注带主机名
+    assert notes and "时间: " in notes[0]["elements"][0]["content"]  # 脚注带「时间: 」前缀
+    assert "主机: " in notes[0]["elements"][0]["content"]  # 脚注带主机名
 
 
 def test_level_color_mapping(monkeypatch):
@@ -81,6 +82,12 @@ def test_no_sign_without_secret(monkeypatch):
     FeishuClient(URL).send("info", "标题", ["内容"])
     body = json.loads(captured["req"].data.decode("utf-8"))
     assert "sign" not in body and "timestamp" not in body
+
+
+def test_malformed_webhook_url_returns_false():
+    # 病态 URL:无 scheme 使 Request 构造即抛 ValueError,内嵌换行在发送阶段抛异常——都不得逃出 send
+    for bad in ["open.feishu.cn/open-apis/bot/v2/hook/x", "https://open.feishu.cn/open-apis/bot/v2/hook/a\nb"]:
+        assert FeishuClient(bad).send("info", "标题", ["内容"]) is False
 
 
 def test_http_error_returns_false(monkeypatch):

@@ -184,7 +184,10 @@ class ResourceMonitor:
 
         def loop() -> None:
             while True:
-                self.run_once()
+                try:
+                    self.run_once()
+                except Exception as e:  # run_once 只防护采样;monitor 回调异常不得让线程退出
+                    self._monitor.note(f"资源巡检线程异常(已跳过本轮):{e}")
                 time.sleep(self._interval)
 
         threading.Thread(target=loop, daemon=True, name="nanny-resource-monitor").start()

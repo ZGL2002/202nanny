@@ -19,12 +19,12 @@ class FeishuClient:
         self.timeout = timeout
 
     def send(self, level: str, title: str, lines: list[str], timeout: float | None = None) -> bool:
-        req = urllib.request.Request(
-            self.webhook_url,
-            data=json.dumps(self._payload(level, title, lines)).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-        )
-        try:
+        try:  # Request 构造也在防护内:病态 URL(无 scheme 等)抛 ValueError 不得逃出 send
+            req = urllib.request.Request(
+                self.webhook_url,
+                data=json.dumps(self._payload(level, title, lines)).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
             with urllib.request.urlopen(req, timeout=timeout if timeout is not None else self.timeout) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
             return body.get("code", 0) == 0
@@ -48,7 +48,7 @@ class FeishuClient:
                         "elements": [
                             {
                                 "tag": "plain_text",
-                                "content": f"{time.strftime('%Y-%m-%d %H:%M:%S')} | 主机: {socket.gethostname()}",
+                                "content": f"时间: {time.strftime('%Y-%m-%d %H:%M:%S')} | 主机: {socket.gethostname()}",
                             }
                         ],
                     },

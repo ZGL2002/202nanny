@@ -117,9 +117,12 @@ class Monitor:
         if sync:
             self._safe_send(level, title, lines, sync=True)
         else:
-            threading.Thread(
-                target=self._safe_send, args=(level, title, lines, sync), daemon=True
-            ).start()
+            try:
+                threading.Thread(
+                    target=self._safe_send, args=(level, title, lines, sync), daemon=True
+                ).start()
+            except Exception as e:  # 线程资源耗尽等分发失败:只记本地,事件方法不抛异常
+                self._log.warning("飞书推送分发异常(已跳过):%s %s", title, e)
 
     def _safe_send(self, level: str, title: str, lines: list[str], sync: bool = False) -> None:
         try:
