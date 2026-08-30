@@ -5,3 +5,6 @@ pymupdf>=1.24
 python-docx>=1.1
 python-dotenv>=1.0
 pytest>=8
+psutil>=5.9
+# 可选:GPU 利用率监控(不装则自动跳过 GPU 指标)
+# pynvml>=11

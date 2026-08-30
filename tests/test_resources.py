@@ -1,4 +1,5 @@
-from nanny.resources import AlertEngine, MetricSample
+from nanny.config import Settings
+from nanny.resources import AlertEngine, MetricSample, ResourceMonitor
 
 
 class Clock:
@@ -70,3 +71,57 @@ def test_multiple_metrics_independent():
         }
     )
     assert sorted(e.key for e in evs) == ["cpu", "disk:/"]
+
+
+class FakeMonitor:
+    def __init__(self):
+        self.alerts = []
+        self.recovers = []
+        self.notes = []
+
+    def resource_alert(self, kind, detail):
+        self.alerts.append((kind, detail))
+
+    def resource_recovered(self, kind, detail):
+        self.recovers.append((kind, detail))
+
+    def note(self, message):
+        self.notes.append(message)
+
+
+def test_run_once_forwards_alert_and_recover():
+    m = FakeMonitor()
+    s = Settings(monitor_confirm_ticks=1)
+    seq = [
+        {"cpu": MetricSample("cpu", "CPU 96%", True)},
+        {"cpu": MetricSample("cpu", "CPU 40%", False)},
+    ]
+    it = iter(seq)
+    rm = ResourceMonitor(s, m, sample_fn=lambda: next(it))
+    rm.run_once()
+    assert m.alerts == [("cpu", "CPU 96%")]
+    rm.run_once()
+    assert m.recovers == [("cpu", "CPU 40%")]
+
+
+def test_run_once_swallows_sampler_errors():
+    def boom():
+        raise RuntimeError("boom")
+
+    m = FakeMonitor()
+    rm = ResourceMonitor(Settings(), m, sample_fn=boom)
+    rm.run_once()  # 不应上抛
+    assert m.notes and "boom" in m.notes[0]
+
+
+def test_sampler_primes_on_first_call():
+    """真实 _Sampler 首轮只建立基线(返回空),第二轮才给出指标。"""
+    from nanny.resources import _Sampler
+
+    s = Settings(data_dir="/tmp", cpu_alert_percent=0)  # 阈值 0 → CPU 必超限
+    sampler = _Sampler(s)
+    assert sampler.sample() == {}
+    samples = sampler.sample()
+    assert "cpu" in samples and samples["cpu"].violated
+    assert any(k.startswith("disk:") for k in samples)
+    assert "net" in samples
