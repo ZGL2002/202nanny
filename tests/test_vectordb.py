@@ -49,3 +49,40 @@ def test_dim_mismatch_raises(tmp_path):
     db = VectorDB(path=str(tmp_path / "chroma"), dim=4)
     with pytest.raises(ValueError):
         db.add("A.pdf", _chunks(1), [[1.0, 0.0]])
+
+
+def test_replace_swaps_content_and_shrinks_tail(tmp_path):
+    db = VectorDB(path=str(tmp_path / "chroma"), dim=4)
+    db.add("论文A.pdf", _chunks(1, 2, 3), [E1, E2, E1])
+    assert db.count() == 3
+    db.replace("论文A.pdf", [Chunk(text="新内容", pages=[1], index=0)], [E2])
+    assert db.count() == 1  # 旧块(含缩容残留)全部消失
+    assert [h.text for h in db.query(E2, k=10)] == ["新内容"]
+    assert db.list_sources() == [{"source": "论文A.pdf", "n_chunks": 1}]
+
+
+def test_replace_grows_chunk_count(tmp_path):
+    db = VectorDB(path=str(tmp_path / "chroma"), dim=4)
+    db.add("A.pdf", _chunks(1), [E1])
+    db.replace("A.pdf", _chunks(1, 2), [E1, E2])
+    assert db.count() == 2
+
+
+def test_replace_leaves_other_sources_intact(tmp_path):
+    # B.pdf 的块索引 9 大于 A 新版块数,若清残留时漏了 source 过滤会误删 B
+    db = VectorDB(path=str(tmp_path / "chroma"), dim=4)
+    db.add("A.pdf", _chunks(1, 2), [E1, E2])
+    db.add("B.pdf", [Chunk(text="B内容", pages=[9], index=9)], [E2])
+    db.replace("A.pdf", [Chunk(text="新A", pages=[1], index=0)], [E1])
+    assert db.count() == 2  # A 新 1 块 + B 1 块
+    hits = db.query(E2, k=10)
+    assert hits[0].source == "B.pdf" and hits[0].text == "B内容"  # B 完好且最相关
+    assert hits[1].text == "新A"  # A 已是新内容
+
+
+def test_replace_validates_mismatch(tmp_path):
+    db = VectorDB(path=str(tmp_path / "chroma"), dim=4)
+    with pytest.raises(ValueError):
+        db.replace("A.pdf", _chunks(1, 2), [E1])  # 数量不一致
+    with pytest.raises(ValueError):
+        db.replace("A.pdf", _chunks(1), [[1.0, 0.0]])  # 维度不一致

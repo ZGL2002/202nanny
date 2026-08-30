@@ -17,26 +17,54 @@ class VectorDB:
         )
 
     def add(self, source: str, chunks: list[Chunk], vectors: list[list[float]]) -> None:
+        self._validate(source, chunks, vectors)
+        if not chunks:
+            return
+        self._col.add(
+            ids=self._ids(source, chunks),
+            documents=[c.text for c in chunks],
+            embeddings=vectors,
+            metadatas=self._metadatas(source, chunks),
+        )
+
+    def replace(self, source: str, chunks: list[Chunk], vectors: list[list[float]]) -> None:
+        """用 upsert 整体替换同源旧块:先覆写再清残留,消除 delete→add 之间的检索空窗。"""
+        self._validate(source, chunks, vectors)
+        if not chunks:
+            self.delete_by_source(source)
+            return
+        self._col.upsert(
+            ids=self._ids(source, chunks),
+            documents=[c.text for c in chunks],
+            embeddings=vectors,
+            metadatas=self._metadatas(source, chunks),
+        )
+        # 块数变少时清掉新版之外的残留旧块(索引连续,删 >= 新块数的尾部即可)
+        self._col.delete(
+            where={"$and": [{"source": source}, {"chunk_index": {"$gte": len(chunks)}}]}
+        )
+
+    def _validate(self, source: str, chunks: list[Chunk], vectors: list[list[float]]) -> None:
         if len(chunks) != len(vectors):
             raise ValueError(f"chunks({len(chunks)}) 与 vectors({len(vectors)}) 数量不一致")
         for v in vectors:
             if len(v) != self.dim:
                 raise ValueError(f"向量维度 {len(v)} 与库配置 {self.dim} 不一致")
-        if not chunks:
-            return
-        self._col.add(
-            ids=[f"{source}:{c.index}" for c in chunks],
-            documents=[c.text for c in chunks],
-            embeddings=vectors,
-            metadatas=[
-                {
-                    "source": source,
-                    "pages": ",".join(str(p) for p in c.pages),
-                    "chunk_index": c.index,
-                }
-                for c in chunks
-            ],
-        )
+
+    @staticmethod
+    def _ids(source: str, chunks: list[Chunk]) -> list[str]:
+        return [f"{source}:{c.index}" for c in chunks]
+
+    @staticmethod
+    def _metadatas(source: str, chunks: list[Chunk]) -> list[dict]:
+        return [
+            {
+                "source": source,
+                "pages": ",".join(str(p) for p in c.pages),
+                "chunk_index": c.index,
+            }
+            for c in chunks
+        ]
 
     def query(self, vector: list[float], k: int = 5, where: dict | None = None) -> list[Hit]:
         if self._col.count() == 0:

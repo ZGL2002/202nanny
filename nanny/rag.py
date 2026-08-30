@@ -41,8 +41,7 @@ class RagPipeline:
         shutil.copy2(p, uploads / p.name)
         chunks = chunk_segments(doc.segments, self.settings.chunk_size, self.settings.chunk_overlap)
         vectors = self.embeddings.embed_texts([c.text for c in chunks])
-        self.db.delete_by_source(doc.source)
-        self.db.add(doc.source, chunks, vectors)
+        self.db.replace(doc.source, chunks, vectors)
         return IngestReport(
             source=doc.source, n_chunks=len(chunks), n_chars=sum(len(c.text) for c in chunks)
         )
