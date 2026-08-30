@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from nanny.config import Settings
+from nanny.errors import NannyError
 from nanny.models import Answer, SourceRef
 from nanny.rag import RagPipeline, SYSTEM_PROMPT
 from nanny.vectordb import VectorDB
@@ -30,12 +31,12 @@ class FakeEmbeddings:
         return [[1.0] + [0.0] * (DIM - 1) for _ in texts]
 
 
-def _pipeline(tmp_path):
+def _pipeline(tmp_path, monitor=None):
     settings = Settings(data_dir=str(tmp_path / "data"))
     db = VectorDB(path=str(tmp_path / "chroma"), dim=DIM)
     chat = FakeChat()
     emb = FakeEmbeddings()
-    return RagPipeline(settings, chat, emb, db), chat, emb, db
+    return RagPipeline(settings, chat, emb, db, monitor=monitor), chat, emb, db
 
 
 def test_ingest_report_and_archive(tmp_path):
@@ -154,3 +155,49 @@ def test_no_found_answer_carries_no_sources(tmp_path):
     ans = pipe.query("一个完全不相关的问题")
     assert "没有找到相关内容" in ans.text
     assert ans.sources == []
+
+
+class FakeMonitor:
+    def __init__(self):
+        self.ingested = []
+        self.ingest_failed = []
+        self.deleted = []
+
+    def document_ingested(self, source, n_chunks, n_chars):
+        self.ingested.append((source, n_chunks, n_chars))
+
+    def document_ingest_failed(self, source, error):
+        self.ingest_failed.append((source, error))
+
+    def document_deleted(self, source):
+        self.deleted.append(source)
+
+
+def test_ingest_notifies_monitor(tmp_path):
+    m = FakeMonitor()
+    pipe, *_ = _pipeline(tmp_path, monitor=m)
+    report = pipe.ingest(make_pdf(tmp_path, ["alpha " * 100]))
+    assert m.ingested == [(report.source, report.n_chunks, report.n_chars)]
+    assert m.ingest_failed == []
+
+
+def test_ingest_failure_notifies_and_reraises(tmp_path):
+    m = FakeMonitor()
+    pipe, *_ = _pipeline(tmp_path, monitor=m)
+    bad = tmp_path / "broken.pdf"
+    bad.write_bytes(b"not a pdf")
+    try:
+        pipe.ingest(bad)
+        assert False, "应当抛出解析异常"
+    except Exception:
+        pass
+    assert m.ingest_failed and m.ingest_failed[0][0] == "broken.pdf"
+    assert m.ingested == []
+
+
+def test_delete_notifies_monitor(tmp_path):
+    m = FakeMonitor()
+    pipe, *_ = _pipeline(tmp_path, monitor=m)
+    pipe.ingest(make_pdf(tmp_path, ["alpha " * 100]))
+    assert pipe.delete("sample.pdf") is True
+    assert m.deleted == ["sample.pdf"]

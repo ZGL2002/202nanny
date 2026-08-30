@@ -3,6 +3,7 @@ import time
 from openai import APIConnectionError, OpenAI, RateLimitError
 
 from .errors import NannyError
+from .monitor import Monitor
 
 _RETRYABLE = (RateLimitError, APIConnectionError)
 
@@ -19,10 +20,12 @@ class EmbeddingClient:
         max_retries: int = 3,
         timeout: float = 60.0,
         client: OpenAI | None = None,
+        monitor: Monitor | None = None,
     ):
         self.model = model
         self.batch_size = batch_size
         self.max_retries = max_retries
+        self._monitor = monitor
         self._cli = client or OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
@@ -39,11 +42,15 @@ class EmbeddingClient:
                 return [d.embedding for d in resp.data]
             except _RETRYABLE as e:
                 if attempt == retries - 1:
+                    if self._monitor:
+                        self._monitor.api_failed("embedding", self.model, str(e))
                     raise NannyError(
                         f"调用 Embedding 失败({self.model}):请检查网络、API Key 与配额。{e}"
                     ) from e
                 time.sleep(2**attempt)
             except Exception as e:  # 非可重试错误(鉴权失败、参数错误等)不重试,直接转中文异常
+                if self._monitor:
+                    self._monitor.api_failed("embedding", self.model, str(e))
                 raise NannyError(
                     f"调用 Embedding 失败({self.model}):请检查网络、API Key 与配额。{e}"
                 ) from e

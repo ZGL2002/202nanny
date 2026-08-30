@@ -76,3 +76,48 @@ def test_non_retryable_raises_nanny_without_retry(monkeypatch):
     except NannyError as e2:
         assert "Embedding" in str(e2)
     assert len(calls) == 1  # 非可重试错误不重试,仅调用一次
+
+
+class FakeMonitor:
+    def __init__(self):
+        self.api_failures = []
+
+    def api_failed(self, where, model, error):
+        self.api_failures.append((where, model, error))
+
+
+def test_retry_exhausted_notifies_monitor(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    client, _ = _client(fail_times=99)
+    m = FakeMonitor()
+    e = EmbeddingClient(base_url="http://x", api_key="k", model="m", client=client, monitor=m)
+    try:
+        e.embed_texts(["a"])
+        assert False, "应当抛出 NannyError"
+    except NannyError:
+        pass
+    assert len(m.api_failures) == 1
+    assert m.api_failures[0][:2] == ("embedding", "m")
+
+
+def test_non_retryable_notifies_monitor():
+    calls = []
+
+    def create(model, input):
+        calls.append(list(input))
+        raise AuthenticationError(
+            message="401 无效 Key",
+            response=httpx.Response(401, request=httpx.Request("POST", "http://t")),
+            body=None,
+        )
+
+    client = SimpleNamespace(embeddings=SimpleNamespace(create=create))
+    m = FakeMonitor()
+    e = EmbeddingClient(base_url="http://x", api_key="k", model="m", client=client, monitor=m)
+    try:
+        e.embed_texts(["a"])
+        assert False, "应当抛出 NannyError"
+    except NannyError:
+        pass
+    assert m.api_failures and m.api_failures[0][:2] == ("embedding", "m")
+    assert len(calls) == 1

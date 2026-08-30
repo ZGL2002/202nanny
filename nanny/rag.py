@@ -7,6 +7,7 @@ from .config import Settings
 from .embeddings import EmbeddingClient
 from .llm import ChatClient
 from .models import Answer, IngestReport, SourceRef, pages_label
+from .monitor import Monitor
 from .parser import parse
 from .vectordb import VectorDB
 
@@ -31,29 +32,39 @@ class RagPipeline:
         chat: ChatClient,
         embeddings: EmbeddingClient,
         db: VectorDB,
+        monitor: Monitor | None = None,
     ):
         self.settings = settings
         self.chat = chat
         self.embeddings = embeddings
         self.db = db
+        self._monitor = monitor
         self._gen = 0  # 索引代数:入库/删除各 +1,作为答案缓存的失效依据
         self._answer_cache: dict[tuple, Answer] = {}
         self._qcache: dict[str, list[float]] = {}
 
     def ingest(self, path: str | Path) -> IngestReport:
         p = Path(path)
-        doc = parse(p, chunk_size=self.settings.chunk_size)
-        uploads = Path(self.settings.data_dir) / "uploads"  # 原稿存档,便于换库重建
-        uploads.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(p, uploads / p.name)
-        chunks = chunk_segments(doc.segments, self.settings.chunk_size, self.settings.chunk_overlap)
-        vectors = self.embeddings.embed_texts([c.text for c in chunks])
-        updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-        self.db.replace(doc.source, chunks, vectors, updated_at=updated_at)
-        self._gen += 1
-        return IngestReport(
-            source=doc.source, n_chunks=len(chunks), n_chars=sum(len(c.text) for c in chunks)
-        )
+        try:
+            doc = parse(p, chunk_size=self.settings.chunk_size)
+            uploads = Path(self.settings.data_dir) / "uploads"  # 原稿存档,便于换库重建
+            uploads.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, uploads / p.name)
+            chunks = chunk_segments(doc.segments, self.settings.chunk_size, self.settings.chunk_overlap)
+            vectors = self.embeddings.embed_texts([c.text for c in chunks])
+            updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+            self.db.replace(doc.source, chunks, vectors, updated_at=updated_at)
+            self._gen += 1
+            report = IngestReport(
+                source=doc.source, n_chunks=len(chunks), n_chars=sum(len(c.text) for c in chunks)
+            )
+        except Exception as e:
+            if self._monitor:
+                self._monitor.document_ingest_failed(p.name, str(e))
+            raise
+        if self._monitor:
+            self._monitor.document_ingested(report.source, report.n_chunks, report.n_chars)
+        return report
 
     def query(
         self,
@@ -76,6 +87,8 @@ class RagPipeline:
         ok = self.db.delete_by_source(source)
         if ok:
             self._gen += 1
+            if self._monitor:
+                self._monitor.document_deleted(source)
         return ok
 
     def _answer(

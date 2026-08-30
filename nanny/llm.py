@@ -3,6 +3,7 @@ import time
 from openai import OpenAI, RateLimitError, APIConnectionError
 
 from .errors import NannyError
+from .monitor import Monitor
 
 _RETRYABLE = (RateLimitError, APIConnectionError)
 
@@ -18,9 +19,11 @@ class ChatClient:
         timeout: float = 60.0,
         max_retries: int = 3,
         client: OpenAI | None = None,
+        monitor: Monitor | None = None,
     ):
         self.model = model
         self.max_retries = max_retries
+        self._monitor = monitor
         self._cli = client or OpenAI(base_url=base_url, api_key=api_key, timeout=timeout)
 
     def chat(self, system: str, user: str) -> str:
@@ -38,10 +41,14 @@ class ChatClient:
                 return resp.choices[0].message.content or ""
             except _RETRYABLE as e:
                 if attempt == retries - 1:
+                    if self._monitor:
+                        self._monitor.api_failed("chat", self.model, str(e))
                     raise NannyError(
                         f"调用 LLM 失败({self.model}):请检查网络、API Key 与配额。{e}"
                     ) from e
                 time.sleep(2**attempt)
             except Exception as e:
+                if self._monitor:
+                    self._monitor.api_failed("chat", self.model, str(e))
                 raise NannyError(f"调用 LLM 失败({self.model}):请检查网络与 API Key。{e}") from e
         raise NannyError(f"调用 LLM 失败({self.model}):重试轮次异常终止")  # 不可达兜底

@@ -76,3 +76,41 @@ def test_chat_retry_exhausted_raises_nanny(monkeypatch):
     except NannyError as e:
         assert "glm-4-flash" in str(e)
     assert len(calls) == 3  # max_retries 默认 3,不无限重试
+
+
+class FakeMonitor:
+    def __init__(self):
+        self.api_failures = []
+
+    def api_failed(self, where, model, error):
+        self.api_failures.append((where, model, error))
+
+
+def test_retry_exhausted_notifies_monitor(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    client, _ = _fake_client(fail_times=99)
+    m = FakeMonitor()
+    c = ChatClient(base_url="http://x", api_key="k", model="glm-4-flash", client=client, monitor=m)
+    try:
+        c.chat("s", "u")
+        assert False, "应当抛出 NannyError"
+    except NannyError:
+        pass
+    assert len(m.api_failures) == 1
+    where, model, error = m.api_failures[0]
+    assert where == "chat" and model == "glm-4-flash" and error
+
+
+def test_non_retryable_notifies_monitor():
+    def create(model, messages, **kw):
+        raise RuntimeError("network down")
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    m = FakeMonitor()
+    c = ChatClient(base_url="http://x", api_key="k", model="m2", client=client, monitor=m)
+    try:
+        c.chat("s", "u")
+        assert False, "应当抛出 NannyError"
+    except NannyError:
+        pass
+    assert m.api_failures and m.api_failures[0][:2] == ("chat", "m2")
