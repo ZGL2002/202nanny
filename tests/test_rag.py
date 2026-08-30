@@ -92,6 +92,15 @@ def test_query_empty_db(tmp_path):
     assert chat.calls == []  # 未调用 LLM
 
 
+def test_sources_carry_ingest_version(tmp_path):
+    pipe, *_ = _pipeline(tmp_path)
+    pdf = make_pdf(tmp_path, ["alpha " * 100])
+    pipe.ingest(pdf)
+    ans = pipe.query("问题")
+    assert ans.sources and ans.sources[0].updated_at  # 非空版本时间
+    assert len(ans.sources[0].updated_at) == 16  # "YYYY-MM-DD HH:MM" 形态
+
+
 def test_no_found_answer_carries_no_sources(tmp_path):
     # 检索有命中但不相关:LLM 按提示词第 3 条回复"没有找到"时,不应再附检索出处
     settings = Settings(data_dir=str(tmp_path / "data"))

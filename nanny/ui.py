@@ -10,7 +10,8 @@ def format_answer(ans: Answer) -> str:
     refs = []
     for s in ans.sources:
         unit = "段" if s.source.lower().endswith(".docx") else "页"
-        refs.append(f"《{s.source}》{pages_label(s.pages, unit=unit)}")
+        version = f"({s.updated_at}版本)" if s.updated_at else ""
+        refs.append(f"《{s.source}》{pages_label(s.pages, unit=unit)}{version}")
     return f"{ans.text}\n\n---\n📎 来源:{';'.join(refs)}"
 
 

@@ -34,6 +34,7 @@ class Hit:
     source: str
     pages: list[int]
     distance: float
+    updated_at: str = ""  # 该来源最近一次入库时间,用于展示版本
 
 
 def pages_label(pages: list[int], unit: str = "页") -> str:
@@ -60,6 +61,7 @@ class SourceRef:
 
     source: str
     pages: list[int]
+    updated_at: str = ""  # 引用版本的入库时间,UI 渲染为"(…版本)"
 
 
 @dataclass

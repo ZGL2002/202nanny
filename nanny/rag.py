@@ -1,4 +1,5 @@
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 from .chunker import chunk_segments
@@ -41,7 +42,8 @@ class RagPipeline:
         shutil.copy2(p, uploads / p.name)
         chunks = chunk_segments(doc.segments, self.settings.chunk_size, self.settings.chunk_overlap)
         vectors = self.embeddings.embed_texts([c.text for c in chunks])
-        self.db.replace(doc.source, chunks, vectors)
+        updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+        self.db.replace(doc.source, chunks, vectors, updated_at=updated_at)
         return IngestReport(
             source=doc.source, n_chunks=len(chunks), n_chars=sum(len(c.text) for c in chunks)
         )
@@ -75,7 +77,9 @@ class RagPipeline:
             key = (h.source, tuple(h.pages))
             if key not in seen:
                 seen.add(key)
-                sources.append(SourceRef(source=h.source, pages=list(h.pages)))
+                sources.append(
+                    SourceRef(source=h.source, pages=list(h.pages), updated_at=h.updated_at)
+                )
         return Answer(text=text, sources=sources)
 
     @staticmethod

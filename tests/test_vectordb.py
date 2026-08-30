@@ -86,3 +86,17 @@ def test_replace_validates_mismatch(tmp_path):
         db.replace("A.pdf", _chunks(1, 2), [E1])  # 数量不一致
     with pytest.raises(ValueError):
         db.replace("A.pdf", _chunks(1), [[1.0, 0.0]])  # 维度不一致
+
+
+def test_updated_at_stored_and_returned(tmp_path):
+    db = VectorDB(path=str(tmp_path / "chroma"), dim=4)
+    db.replace("A.pdf", _chunks(1), [E1], updated_at="2026-08-30 14:32")
+    hits = db.query(E1, k=5)
+    assert hits[0].updated_at == "2026-08-30 14:32"
+
+
+def test_replace_updates_version(tmp_path):
+    db = VectorDB(path=str(tmp_path / "chroma"), dim=4)
+    db.replace("A.pdf", _chunks(1), [E1], updated_at="2026-08-01 09:00")
+    db.replace("A.pdf", _chunks(1), [E2], updated_at="2026-08-30 14:32")
+    assert db.query(E2, k=5)[0].updated_at == "2026-08-30 14:32"

@@ -20,6 +20,15 @@ def test_format_answer_without_sources():
     assert format_answer(Answer(text="知识库为空", sources=[])) == "知识库为空"
 
 
+def test_format_answer_renders_version_stamp():
+    ans = Answer(
+        text="论文使用了对比学习。",
+        sources=[SourceRef(source="张三论文.pdf", pages=[3], updated_at="2026-08-30 14:32")],
+    )
+    out = format_answer(ans)
+    assert "(2026-08-30 14:32版本)" in out
+
+
 def test_build_app_returns_blocks(tmp_path):
     pipe, *_ = _pipeline(tmp_path)
     app = build_app(pipe)

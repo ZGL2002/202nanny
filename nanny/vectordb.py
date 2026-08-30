@@ -16,7 +16,9 @@ class VectorDB:
             name=COLLECTION, metadata={"hnsw:space": "cosine"}
         )
 
-    def add(self, source: str, chunks: list[Chunk], vectors: list[list[float]]) -> None:
+    def add(
+        self, source: str, chunks: list[Chunk], vectors: list[list[float]], updated_at: str = ""
+    ) -> None:
         self._validate(source, chunks, vectors)
         if not chunks:
             return
@@ -24,10 +26,12 @@ class VectorDB:
             ids=self._ids(source, chunks),
             documents=[c.text for c in chunks],
             embeddings=vectors,
-            metadatas=self._metadatas(source, chunks),
+            metadatas=self._metadatas(source, chunks, updated_at),
         )
 
-    def replace(self, source: str, chunks: list[Chunk], vectors: list[list[float]]) -> None:
+    def replace(
+        self, source: str, chunks: list[Chunk], vectors: list[list[float]], updated_at: str = ""
+    ) -> None:
         """用 upsert 整体替换同源旧块:先覆写再清残留,消除 delete→add 之间的检索空窗。"""
         self._validate(source, chunks, vectors)
         if not chunks:
@@ -37,7 +41,7 @@ class VectorDB:
             ids=self._ids(source, chunks),
             documents=[c.text for c in chunks],
             embeddings=vectors,
-            metadatas=self._metadatas(source, chunks),
+            metadatas=self._metadatas(source, chunks, updated_at),
         )
         # 块数变少时清掉新版之外的残留旧块(索引连续,删 >= 新块数的尾部即可)
         self._col.delete(
@@ -56,12 +60,13 @@ class VectorDB:
         return [f"{source}:{c.index}" for c in chunks]
 
     @staticmethod
-    def _metadatas(source: str, chunks: list[Chunk]) -> list[dict]:
+    def _metadatas(source: str, chunks: list[Chunk], updated_at: str = "") -> list[dict]:
         return [
             {
                 "source": source,
                 "pages": ",".join(str(p) for p in c.pages),
                 "chunk_index": c.index,
+                "updated_at": updated_at,
             }
             for c in chunks
         ]
@@ -81,6 +86,7 @@ class VectorDB:
                     source=meta["source"],
                     pages=pages,
                     distance=res["distances"][0][i],
+                    updated_at=str(meta.get("updated_at", "") or ""),
                 )
             )
         return hits
