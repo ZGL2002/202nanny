@@ -61,6 +61,7 @@ class RagPipeline:
         k: int | None = None,
         history: list[tuple[str, str]] | None = None,
     ) -> Answer:
+        question = question.strip()  # 首尾空白不区分缓存,也避免污染提示词
         cache_key = (question, tuple(history or []), k, self._gen)
         if cache_key in self._answer_cache:
             return self._answer_cache[cache_key]

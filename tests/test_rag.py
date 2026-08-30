@@ -111,6 +111,15 @@ def test_query_caches_answer_and_question_embedding(tmp_path):
     assert len(emb.calls) == 2  # 入库 1 次 + 问题向量化 1 次,第二次查询命中缓存
 
 
+def test_cache_normalizes_whitespace(tmp_path):
+    pipe, chat, emb, db = _pipeline(tmp_path)
+    pipe.ingest(make_pdf(tmp_path, ["alpha " * 100]))
+    pipe.query("  论文讲了什么?  ")
+    pipe.query("论文讲了什么?")
+    assert len(chat.calls) == 1  # 首尾空白差异不算新问题
+    assert len(emb.calls) == 2  # 问题向量也被复用(入库 1 + 提问 1)
+
+
 def test_ingest_invalidates_answer_cache(tmp_path):
     pipe, chat, emb, db = _pipeline(tmp_path)
     pipe.ingest(make_pdf(tmp_path, ["alpha " * 100]))
