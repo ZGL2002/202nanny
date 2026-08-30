@@ -101,6 +101,38 @@ def test_sources_carry_ingest_version(tmp_path):
     assert len(ans.sources[0].updated_at) == 16  # "YYYY-MM-DD HH:MM" 形态
 
 
+def test_query_caches_answer_and_question_embedding(tmp_path):
+    pipe, chat, emb, db = _pipeline(tmp_path)
+    pipe.ingest(make_pdf(tmp_path, ["alpha " * 100]))
+    a1 = pipe.query("同一个问题")
+    a2 = pipe.query("同一个问题")
+    assert a2.text == a1.text
+    assert len(chat.calls) == 1  # 答案缓存:LLM 只调一次
+    assert len(emb.calls) == 2  # 入库 1 次 + 问题向量化 1 次,第二次查询命中缓存
+
+
+def test_ingest_invalidates_answer_cache(tmp_path):
+    pipe, chat, emb, db = _pipeline(tmp_path)
+    pipe.ingest(make_pdf(tmp_path, ["alpha " * 100]))
+    pipe.query("同一个问题")
+    pipe.ingest(make_pdf(tmp_path, ["alpha " * 100, "beta " * 100]))
+    pipe.query("同一个问题")
+    assert len(chat.calls) == 2  # 入库后缓存失效,重新生成
+
+
+def test_delete_invalidates_cache_and_drops_source(tmp_path):
+    pipe, chat, emb, db = _pipeline(tmp_path)
+    pipe.ingest(make_pdf(tmp_path, ["alpha " * 100], name="A.pdf"))
+    pipe.ingest(make_pdf(tmp_path, ["beta " * 100], name="B.pdf"))
+    ans = pipe.query("问题")
+    assert {s.source for s in ans.sources} == {"A.pdf", "B.pdf"}
+    assert pipe.delete("B.pdf") is True
+    ans2 = pipe.query("问题")  # 若缓存未失效,答案仍会引用 B.pdf
+    assert {s.source for s in ans2.sources} == {"A.pdf"}
+    assert len(chat.calls) == 2
+    assert pipe.delete("B.pdf") is False
+
+
 def test_no_found_answer_carries_no_sources(tmp_path):
     # 检索有命中但不相关:LLM 按提示词第 3 条回复"没有找到"时,不应再附检索出处
     settings = Settings(data_dir=str(tmp_path / "data"))

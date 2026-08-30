@@ -68,7 +68,7 @@ def build_app(pipeline: RagPipeline) -> gr.Blocks:
                 name = name.strip()
                 if not name:
                     return "请输入要删除的文档名。", refresh_table()
-                ok = pipeline.db.delete_by_source(name)
+                ok = pipeline.delete(name)  # 走封装,同步失效答案缓存
                 msg = f"✅ 已删除《{name}》" if ok else f"未找到《{name}》"
                 return msg, refresh_table()
 
@@ -85,4 +85,6 @@ def build_app(pipeline: RagPipeline) -> gr.Blocks:
 
             gr.ChatInterface(chat_fn, type="messages", title="论文问答")
 
+    # 默认每个事件全局并发 1 会把所有提问串成一条队;放宽到配置值(默认 16)
+    app.queue(default_concurrency_limit=pipeline.settings.concurrency)
     return app

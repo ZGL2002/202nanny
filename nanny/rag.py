@@ -22,6 +22,9 @@ SYSTEM_PROMPT = f"""你是实验室"202保姆"知识助手,基于检索到的毕
 
 
 class RagPipeline:
+    _ANSWER_CACHE_MAX = 256
+    _QUESTION_CACHE_MAX = 512
+
     def __init__(
         self,
         settings: Settings,
@@ -33,6 +36,9 @@ class RagPipeline:
         self.chat = chat
         self.embeddings = embeddings
         self.db = db
+        self._gen = 0  # 索引代数:入库/删除各 +1,作为答案缓存的失效依据
+        self._answer_cache: dict[tuple, Answer] = {}
+        self._qcache: dict[str, list[float]] = {}
 
     def ingest(self, path: str | Path) -> IngestReport:
         p = Path(path)
@@ -44,6 +50,7 @@ class RagPipeline:
         vectors = self.embeddings.embed_texts([c.text for c in chunks])
         updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
         self.db.replace(doc.source, chunks, vectors, updated_at=updated_at)
+        self._gen += 1
         return IngestReport(
             source=doc.source, n_chunks=len(chunks), n_chars=sum(len(c.text) for c in chunks)
         )
@@ -54,9 +61,37 @@ class RagPipeline:
         k: int | None = None,
         history: list[tuple[str, str]] | None = None,
     ) -> Answer:
+        cache_key = (question, tuple(history or []), k, self._gen)
+        if cache_key in self._answer_cache:
+            return self._answer_cache[cache_key]
+        ans = self._answer(question, k, history)
+        self._answer_cache[cache_key] = ans
+        if len(self._answer_cache) > self._ANSWER_CACHE_MAX:
+            self._answer_cache.pop(next(iter(self._answer_cache)))  # 淘汰最旧
+        return ans
+
+    def delete(self, source: str) -> bool:
+        """删除文档并失效答案缓存(UI 删除入口,勿绕过直接调 db)。"""
+        ok = self.db.delete_by_source(source)
+        if ok:
+            self._gen += 1
+        return ok
+
+    def _answer(
+        self,
+        question: str,
+        k: int | None = None,
+        history: list[tuple[str, str]] | None = None,
+    ) -> Answer:
         if self.db.count() == 0:
             return Answer(text="知识库为空,请先在「文档库」页上传文档。", sources=[])
-        qvec = self.embeddings.embed_texts([question])[0]
+        if question in self._qcache:
+            qvec = self._qcache[question]
+        else:
+            qvec = self.embeddings.embed_texts([question])[0]
+            self._qcache[question] = qvec
+            if len(self._qcache) > self._QUESTION_CACHE_MAX:
+                self._qcache.pop(next(iter(self._qcache)))
         hits = self.db.query(qvec, k=k or self.settings.top_k)
         if not hits:
             return Answer(text="没有检索到相关内容。", sources=[])
