@@ -19,6 +19,9 @@ class Settings:
     chunk_overlap: int = 100
     top_k: int = 5
     data_dir: str = "./data"
+    concurrency: int = 16
+    app_username: str = ""
+    app_password: str = ""
 
     @classmethod
     def load(cls, env_file: str = ".env") -> "Settings":
@@ -51,6 +54,9 @@ class Settings:
         s.chunk_overlap = get_int("CHUNK_OVERLAP", s.chunk_overlap)
         s.top_k = get_int("TOP_K", s.top_k)
         s.data_dir = get("DATA_DIR", s.data_dir)
+        s.concurrency = get_int("CONCURRENCY", s.concurrency)
+        s.app_username = get("APP_USERNAME", s.app_username)
+        s.app_password = get("APP_PASSWORD", s.app_password)
 
         missing = [
             n for n, v in (("LLM_API_KEY", s.llm_api_key), ("EMBEDDING_API_KEY", s.embedding_api_key)) if not v

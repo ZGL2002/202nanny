@@ -16,6 +16,21 @@ def test_defaults_when_keys_set(tmp_path, monkeypatch):
     assert s.chunk_overlap == 100
     assert s.top_k == 5
     assert s.data_dir == "./data"
+    assert s.concurrency == 16
+    assert s.app_username == ""
+    assert s.app_password == ""
+
+
+def test_concurrency_and_auth_env_overrides(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "sk-a")
+    monkeypatch.setenv("EMBEDDING_API_KEY", "sk-b")
+    monkeypatch.setenv("CONCURRENCY", "32")
+    monkeypatch.setenv("APP_USERNAME", "lab")
+    monkeypatch.setenv("APP_PASSWORD", "secret")
+    s = Settings.load(env_file=str(tmp_path / ".env"))
+    assert s.concurrency == 32
+    assert s.app_username == "lab"
+    assert s.app_password == "secret"
 
 
 def test_env_file_and_int_parsing(tmp_path, monkeypatch):
