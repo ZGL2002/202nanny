@@ -73,3 +73,46 @@ def test_invalid_int_raises_nanny(tmp_path, monkeypatch):
         Settings.load(env_file=str(env))
     assert "CHUNK_SIZE" in str(e.value)
     assert "abc" in str(e.value)
+
+
+def test_monitor_defaults(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "sk-a")
+    monkeypatch.setenv("EMBEDDING_API_KEY", "sk-b")
+    s = Settings.load(env_file=str(tmp_path / ".env"))
+    assert s.feishu_webhook_url == ""
+    assert s.feishu_secret == ""
+    assert s.log_dir == "./logs"
+    assert s.monitor_interval_seconds == 60
+    assert s.cpu_alert_percent == 90
+    assert s.gpu_alert_percent == 95
+    assert s.disk_alert_percent == 10
+    assert s.net_alert_mbps == 100
+    assert s.monitor_confirm_ticks == 3
+    assert s.resource_realert_minutes == 30
+
+
+def test_monitor_env_overrides(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "sk-a")
+    monkeypatch.setenv("EMBEDDING_API_KEY", "sk-b")
+    for k, v in {
+        "FEISHU_WEBHOOK_URL": "https://open.feishu.cn/open-apis/bot/v2/hook/t",
+        "FEISHU_SECRET": "sec",
+        "LOG_DIR": "./mylogs",
+        "MONITOR_INTERVAL_SECONDS": "30",
+        "CPU_ALERT_PERCENT": "80",
+        "DISK_ALERT_PERCENT": "20",
+        "NET_ALERT_MBPS": "50",
+        "MONITOR_CONFIRM_TICKS": "5",
+        "RESOURCE_REALERT_MINUTES": "15",
+    }.items():
+        monkeypatch.setenv(k, v)
+    s = Settings.load(env_file=str(tmp_path / ".env"))
+    assert s.feishu_webhook_url.endswith("hook/t")
+    assert s.feishu_secret == "sec"
+    assert s.log_dir == "./mylogs"
+    assert s.monitor_interval_seconds == 30
+    assert s.cpu_alert_percent == 80
+    assert s.disk_alert_percent == 20
+    assert s.net_alert_mbps == 50
+    assert s.monitor_confirm_ticks == 5
+    assert s.resource_realert_minutes == 15

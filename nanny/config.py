@@ -22,6 +22,16 @@ class Settings:
     concurrency: int = 16
     app_username: str = ""
     app_password: str = ""
+    feishu_webhook_url: str = ""
+    feishu_secret: str = ""
+    log_dir: str = "./logs"
+    monitor_interval_seconds: int = 60
+    cpu_alert_percent: int = 90
+    gpu_alert_percent: int = 95
+    disk_alert_percent: int = 10
+    net_alert_mbps: int = 100
+    monitor_confirm_ticks: int = 3
+    resource_realert_minutes: int = 30
 
     @classmethod
     def load(cls, env_file: str = ".env") -> "Settings":
@@ -57,6 +67,16 @@ class Settings:
         s.concurrency = get_int("CONCURRENCY", s.concurrency)
         s.app_username = get("APP_USERNAME", s.app_username)
         s.app_password = get("APP_PASSWORD", s.app_password)
+        s.feishu_webhook_url = get("FEISHU_WEBHOOK_URL", s.feishu_webhook_url)
+        s.feishu_secret = get("FEISHU_SECRET", s.feishu_secret)
+        s.log_dir = get("LOG_DIR", s.log_dir)
+        s.monitor_interval_seconds = get_int("MONITOR_INTERVAL_SECONDS", s.monitor_interval_seconds)
+        s.cpu_alert_percent = get_int("CPU_ALERT_PERCENT", s.cpu_alert_percent)
+        s.gpu_alert_percent = get_int("GPU_ALERT_PERCENT", s.gpu_alert_percent)
+        s.disk_alert_percent = get_int("DISK_ALERT_PERCENT", s.disk_alert_percent)
+        s.net_alert_mbps = get_int("NET_ALERT_MBPS", s.net_alert_mbps)
+        s.monitor_confirm_ticks = get_int("MONITOR_CONFIRM_TICKS", s.monitor_confirm_ticks)
+        s.resource_realert_minutes = get_int("RESOURCE_REALERT_MINUTES", s.resource_realert_minutes)
 
         missing = [
             n for n, v in (("LLM_API_KEY", s.llm_api_key), ("EMBEDDING_API_KEY", s.embedding_api_key)) if not v
