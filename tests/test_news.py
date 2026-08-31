@@ -159,3 +159,12 @@ def test_run_digest_send_failure_notes_skipped(monkeypatch):
     assert len(feishu.sent) == 1  # 卡仍尝试发送
     assert any("推送失败" in n for n in m.notes)  # 日志如实记失败
     assert not any("已发送" in n for n in m.notes)  # 不再误报成功
+
+
+def test_mix_news_never_exceeds_total():
+    a = [NewsItem(f"A{i}", f"http://a.com/{i}", "A") for i in range(5)]
+    b = [NewsItem(f"B{i}", f"http://b.com/{i}", "B") for i in range(5)]
+    c = [NewsItem(f"C{i}", f"http://c.com/{i}", "C") for i in range(5)]
+    d = [NewsItem(f"D{i}", f"http://d.com/{i}", "D") for i in range(5)]
+    out = mix_news({"a": a, "b": b, "c": c, "d": d}, 5)  # 4 源轮转一轮 +4,18→22 曾超采
+    assert len(out) == 5  # 凑满即停,绝不超过 total

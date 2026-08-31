@@ -76,6 +76,8 @@ def mix_news(items_by_source: dict[str, list[NewsItem]], total: int) -> list[New
     while queues and len(out) < total:
         progressed = False
         for q in list(queues):
+            if len(out) >= total:
+                break  # 轮转一轮可能超出 total,凑满即停
             while q:
                 item = q.pop(0)
                 key = normalize_url(item.url)
