@@ -1,6 +1,6 @@
 # 202保姆
 
-内部实验室助手。当前提供毕业论文 RAG 问答与日志监控、飞书异常通知(规划中:天气/美食景点)。
+内部实验室助手。当前提供毕业论文 RAG 问答、日志监控与飞书异常通知、论文周报与科技日报机器人(规划中:天气/美食景点)。
 
 ## 快速开始
 
@@ -43,6 +43,17 @@ conda run -n nanny python main.py
 | `RESOURCE_REALERT_MINUTES` | 30 | 持续异常的重报间隔(分钟) |
 
 已知局限:`kill -9` 强杀不会发停止通知;GPU 监控需可选安装 `pip install pynvml`(仅支持 NVIDIA 显卡);资源阈值修改需重启服务生效,重启后告警状态清零、不会补发恢复通知,恢复通知在指标自然回落时触发(验证恢复绿卡可临时设 `CPU_ALERT_PERCENT=1` 等待空闲)。
+
+## 论文周报与科技日报
+
+两个资讯机器人共用同一服务进程,各自配置独立的飞书机器人;webhook 留空则对应机器人不启动:
+
+- **创建机器人**:方式同监控机器人(群设置 → 群机器人 → 添加「自定义机器人」),分别把 Webhook 地址填入 `.env` 的 `ARXIV_WEBHOOK_URL`(论文周报)与 `NEWS_WEBHOOK_URL`(科技日报);若开启签名校验,把密钥对应填入 `ARXIV_SECRET` / `NEWS_SECRET`。
+- **发送节奏**:论文每天 06:00 增量抓取累积(`ARXIV_FETCH_TIME`),每周二 09:00(`ARXIV_WEEKDAY` / `ARXIV_SEND_TIME`)统一发送最新 20 篇(`ARXIV_MAX_PAPERS`);新闻每天 09:00 发送 20 条(`NEWS_SEND_TIME` / `NEWS_MAX_ITEMS`)。
+- **筛选口径与来源**:论文按 arxiv 类别 + 关键词筛选(`ARXIV_CATEGORIES` / `ARXIV_KEYWORDS` 均可配置);新闻默认源为 Hacker News、Solidot、The Verge、TechCrunch(`NEWS_SOURCES` 可删减)。
+- **手动验收**:配好 webhook 后执行 `conda run -n nanny python -m nanny.arxiv_digest` 或 `conda run -n nanny python -m nanny.news_digest`,立即出一期。
+
+已知局限:Telegram(服务器网络不可达)与 Twitter/X(无免费 API)不支持;服务停机期间的论文抓取在下次启动按「距上次抓取天数」拉宽窗口补抓(上限 7 天);错过的发送在下次启动时补发最近一期,发送失败则本期放弃。
 
 ## 开发
 
