@@ -7,62 +7,43 @@ import nanny.arxiv_digest as arxiv
 from nanny.arxiv_digest import (
     Paper,
     PaperStore,
-    build_query,
     filter_papers,
-    parse_atom,
 )
 from nanny.config import Settings
 
 NOW = datetime(2026, 8, 31, 12, 0)
 
-ATOM = """<?xml version="1.0" encoding="UTF-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <title>ArXiv query</title>
-  <entry>
-    <title>Jailbreak Defense\n  with Aligned Decoding</title>
-    <summary>We study safety of LLMs.  Multi-line\nabstract with whitespace.</summary>
-    <link rel="alternate" href="https://arxiv.org/abs/2608.00001"/>
-    <link type="application/pdf" href="https://arxiv.org/pdf/2608.00001"/>
-    <published>2026-08-30T08:00:00Z</published>
-  </entry>
-  <entry>
-    <title>Cat Photos Classification</title>
-    <summary>Not relevant to LLM defense at all.</summary>
-    <link rel="alternate" href="https://arxiv.org/abs/2608.00002"/>
-    <published>2026-08-29T08:00:00Z</published>
-  </entry>
-</feed>"""
+# arXiv 官方 RSS(每日一期)样例:description 为 "arXiv:xxx Announce Type: ...\nAbstract: 正文"
+RSS_FIXTURE = """<?xml version="1.0"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>
+  <title>cs.CR updates on arXiv.org</title>
+  <item><title>Jailbreak Defense with Aligned Decoding</title>
+  <link>https://arxiv.org/abs/2608.00001</link>
+  <description>arXiv:2608.00001v1 Announce Type: cross\nAbstract: We study safety of LLMs.</description></item>
+  <item><title>Cat Photos Classification</title>
+  <link>https://arxiv.org/abs/2608.00002</link>
+  <description>arXiv:2608.00002v1 Announce Type: new\nAbstract: Not relevant to LLM defense at all.</description></item>
+  <item><title>No Link Entry</title>
+  <description>arXiv:2608.00003v1 Announce Type: new\nAbstract: safety orphan</description></item>
+</channel></rss>"""
 
 
-def test_parse_atom_takes_abs_link_and_normalizes():
-    papers = parse_atom(ATOM)
-    assert len(papers) == 2
+def test_parse_arxiv_rss_extracts_abstract_and_uses_fetch_time():
+    papers = arxiv.parse_arxiv_rss(RSS_FIXTURE, published=NOW)
+    assert len(papers) == 2  # 无链接条目被跳过
     p = papers[0]
-    assert p.title == "Jailbreak Defense with Aligned Decoding"  # 折叠换行空白
-    assert p.url == "https://arxiv.org/abs/2608.00001"  # 取可读的 abs 页而非 pdf
-    assert "safety" in p.abstract
-    assert p.published == datetime(2026, 8, 30, 8, 0)  # 去时区,统一本地朴素时间
-
-
-def test_build_query():
-    q = build_query(
-        ["cs.AI", " cs.CR "],
-        ["safety", "red teaming"],
-        datetime(2026, 8, 24),
-        datetime(2026, 8, 31),
-    )
-    assert "cat:cs.AI OR cat:cs.CR" in q
-    assert 'all:"safety" OR all:"red teaming"' in q
-    assert "submittedDate:[202608240000 TO 202608310000]" in q
-    assert q.startswith("(") and "AND" in q
+    assert p.title == "Jailbreak Defense with Aligned Decoding"
+    assert p.url == "https://arxiv.org/abs/2608.00001"
+    assert p.abstract == "We study safety of LLMs."  # 截取 Abstract: 之后
+    assert p.published == NOW  # RSS 每日一期无时间戳,用抓取时刻
 
 
 def test_filter_papers_keyword_and_window():
-    papers = parse_atom(ATOM)
-    out = filter_papers(papers, ["safety"], NOW - timedelta(days=7), NOW)
-    assert [p.url for p in out] == ["https://arxiv.org/abs/2608.00001"]
-    out2 = filter_papers(papers, ["safety"], NOW - timedelta(days=1), NOW)
-    assert out2 == []  # 窗口外(08-30 早于窗口起点)
+    in_window = Paper("A", "https://arxiv.org/abs/1", "about safety", NOW - timedelta(days=1))
+    out_of_window = Paper("B", "https://arxiv.org/abs/2", "about safety", NOW - timedelta(days=5))
+    out_of_keyword = Paper("C", "https://arxiv.org/abs/3", "cats", NOW)
+    out = filter_papers([in_window, out_of_window, out_of_keyword], ["safety"], NOW - timedelta(days=2), NOW)
+    assert [p.url for p in out] == ["https://arxiv.org/abs/1"]
 
 
 def test_paper_store_add_dedup_and_take(tmp_path):
@@ -117,10 +98,11 @@ def _paper(n, day, title=None):
 
 
 def test_fetch_daily_dedup_and_window(monkeypatch, tmp_path):
-    monkeypatch.setattr(arxiv, "fetch_text", lambda url, **kw: ATOM)
+    monkeypatch.setattr(arxiv.time, "sleep", lambda s: None)  # 跳过类别间礼貌间隔
+    monkeypatch.setattr(arxiv, "fetch_text", lambda url, **kw: RSS_FIXTURE)
     store = PaperStore(tmp_path / "s.json")
     s = Settings(arxiv_categories="cs.AI", arxiv_keywords="safety")
-    # NOW-2天窗口覆盖两篇 fixture;关键词过滤掉猫片那篇
+    # 关键词过滤掉猫片那篇,无链接条目已在解析层跳过
     assert arxiv.fetch_daily(s, store=store, now=NOW) == 1
     assert arxiv.fetch_daily(s, store=store, now=NOW) == 0  # 第二次 URL 去重
 
@@ -137,25 +119,21 @@ def test_fetch_daily_failure_raises(monkeypatch, tmp_path):
     assert store.days_since_fetch(NOW) is None  # 失败不更新 last_fetch
 
 
-def test_fetch_daily_window_floored_and_capped(monkeypatch, tmp_path):
+def test_fetch_daily_requests_rss_per_category(monkeypatch, tmp_path):
     urls = []
 
     def spy(url, **kw):
         urls.append(url)
-        return ATOM
+        return RSS_FIXTURE
 
+    monkeypatch.setattr(arxiv.time, "sleep", lambda s: None)
     monkeypatch.setattr(arxiv, "fetch_text", spy)
-    s = Settings(arxiv_keywords="safety")
-    # 停机 1.5 天:窗口下限 2 天,保住「重叠一天防漏」的余量
-    store = PaperStore(tmp_path / "s.json")
-    store.add([_paper(1, 1)], now=NOW - timedelta(days=1.5))
-    arxiv.fetch_daily(s, store=store, now=NOW)
-    assert "202608291200" in urls[0]  # 窗口起点 = NOW - 2 天,而非 1.5 天
-    # 停机 10 天:窗口拉宽但封顶 7 天
-    urls.clear()
-    store.add([_paper(2, 2)], now=NOW - timedelta(days=10))
-    arxiv.fetch_daily(s, store=store, now=NOW)
-    assert "202608241200" in urls[0]  # 窗口起点 = NOW - 7 天
+    s = Settings(arxiv_categories="cs.AI, cs.CR")
+    arxiv.fetch_daily(s, store=PaperStore(tmp_path / "s.json"), now=NOW)
+    assert urls == [
+        "https://rss.arxiv.org/rss/cs.AI",
+        "https://rss.arxiv.org/rss/cs.CR",
+    ]  # 每类别一档官方 RSS
 
 
 def test_run_digest_multi_cards_and_clear(tmp_path):
@@ -229,8 +207,9 @@ def test_fetch_daily_uses_patient_retries(monkeypatch, tmp_path):
 
     def fake_fetch(url, timeout=15.0, retries=3):
         seen["retries"] = retries
-        return ATOM
+        return RSS_FIXTURE
 
+    monkeypatch.setattr(arxiv.time, "sleep", lambda s: None)
     monkeypatch.setattr(arxiv, "fetch_text", fake_fetch)
     arxiv.fetch_daily(
         Settings(arxiv_keywords="safety"), store=PaperStore(tmp_path / "s.json"), now=NOW

@@ -1,7 +1,8 @@
+import html
 import json
 import os
 import re
-import urllib.parse
+import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,7 +15,6 @@ from .llm import ChatClient
 from .monitor import Monitor
 from .webfetch import fetch_text
 
-_ATOM_NS = {"a": "http://www.w3.org/2005/Atom"}
 
 
 @dataclass
@@ -90,40 +90,18 @@ class PaperStore:
         os.replace(tmp, self._path)
 
 
-def build_query(categories: list[str], keywords: list[str], since: datetime, until: datetime) -> str:
-    """arxiv API 查询:类别 OR + 关键词 OR + 提交时间窗(关键词进 API 预筛,避免全量拉取)。"""
-    cats = " OR ".join(f"cat:{c.strip()}" for c in categories if c.strip())
-    kws = " OR ".join(f'all:"{k.strip()}"' for k in keywords if k.strip())
-    fmt = "%Y%m%d%H%M"
-    return f"({cats}) AND ({kws}) AND submittedDate:[{since.strftime(fmt)} TO {until.strftime(fmt)}]"
-
-
-def parse_atom(xml_text: str) -> list[Paper]:
+def parse_arxiv_rss(xml_text: str, published: datetime) -> list[Paper]:
+    """解析 arXiv 官方 RSS(每日一期)。description 为 "arXiv:xxx Announce Type: ...\\nAbstract: 正文",
+    无发布时间戳,统一用抓取时刻(published 参数)。"""
     root = ET.fromstring(xml_text)
     papers: list[Paper] = []
-    for entry in root.findall("a:entry", _ATOM_NS):
-        title = re.sub(r"\s+", " ", entry.findtext("a:title", "", _ATOM_NS)).strip()
-        abstract = re.sub(r"\s+", " ", entry.findtext("a:summary", "", _ATOM_NS)).strip()
-        url = ""
-        for link in entry.findall("a:link", _ATOM_NS):
-            href = link.get("href", "")
-            if link.get("type") == "application/pdf" and href:
-                continue  # 优先可读的 abs 页
-            if href and (link.get("rel") in (None, "alternate")):
-                url = href
-                break
-        if not url:  # 没有 alternate 时退而求其次用 pdf 链接
-            for link in entry.findall("a:link", _ATOM_NS):
-                if link.get("href"):
-                    url = link.get("href", "")
-                    break
-        published = entry.findtext("a:published", "", _ATOM_NS)
-        try:
-            dt = datetime.fromisoformat(published.replace("Z", "+00:00")).replace(tzinfo=None)
-        except ValueError:
-            dt = datetime.min
+    for item in root.iter("item"):
+        title = re.sub(r"\s+", " ", html.unescape(item.findtext("title") or "")).strip()
+        url = (item.findtext("link") or "").strip()
+        raw = re.sub(r"\s+", " ", html.unescape(item.findtext("description") or ""))
+        abstract = raw.split("Abstract:", 1)[1].strip() if "Abstract:" in raw else raw
         if title and url:
-            papers.append(Paper(title=title, url=url, abstract=abstract, published=dt))
+            papers.append(Paper(title=title, url=url, abstract=abstract, published=published))
     return papers
 
 
@@ -147,7 +125,7 @@ def filter_papers(
 
 
 _BATCH = 5
-_API = "https://export.arxiv.org/api/query"
+_RSS = "https://rss.arxiv.org/rss"
 # 本网络到 arxiv 连通性高频抖动(实测单次成功率低),10 次重试约 2 分钟,组合成功率 >90%
 _FETCH_RETRIES = 10
 
@@ -198,30 +176,23 @@ def fetch_daily(
     monitor: Monitor | None = None,
     now: datetime | None = None,
 ) -> int:
-    """每日增量抓取:窗口近 2 天(重叠一天防漏);停机超 1 天则拉宽到距上次抓取天数,上限 7 天。"""
+    """每日增量抓取(arXiv 官方 RSS,每类别一档,类别间 3 秒礼貌间隔):
+    本地关键词过滤后按 URL 去重累积;RSS 每日一期,停机多天只覆盖最近一期。"""
     now = now or datetime.now()
     store = store or PaperStore(Path(settings.data_dir) / "arxiv_store.json")
     days = store.days_since_fetch(now)
-    window = 2.0
-    if days is not None and days > 1:
-        window = min(max(days, 2.0), 7.0)
-        if days > 7 and monitor:
-            monitor.note(f"距上次论文抓取 {days:.0f} 天,超过 7 天窗口的部分放弃")
-    since = now - timedelta(days=window)
-    query = build_query(
-        [c for c in settings.arxiv_categories.split(",")],
-        [k for k in settings.arxiv_keywords.split(",")],
-        since,
-        now,
+    if days is not None and days > 1 and monitor:
+        monitor.note(f"距上次论文抓取 {days:.0f} 天,RSS 每日一期,中间档期无法回补")
+    cats = [c.strip() for c in settings.arxiv_categories.split(",") if c.strip()]
+    papers: list[Paper] = []
+    for i, cat in enumerate(cats):
+        if i:
+            time.sleep(3)
+        papers.extend(parse_arxiv_rss(fetch_text(f"{_RSS}/{cat}", retries=_FETCH_RETRIES), now))
+    return store.add(
+        filter_papers(papers, settings.arxiv_keywords.split(","), now - timedelta(days=2), now),
+        now=now,
     )
-    url = f"{_API}?search_query={urllib.parse.quote(query)}&sortBy=submittedDateDesc&max_results=200"
-    papers = filter_papers(
-        parse_atom(fetch_text(url, retries=_FETCH_RETRIES)),
-        settings.arxiv_keywords.split(","),
-        since,
-        now,
-    )
-    return store.add(papers, now=now)
 
 
 def run_arxiv_digest(
