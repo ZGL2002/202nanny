@@ -148,6 +148,8 @@ def filter_papers(
 
 _BATCH = 5
 _API = "https://export.arxiv.org/api/query"
+# 本网络到 arxiv 连通性高频抖动(实测单次成功率低),10 次重试约 2 分钟,组合成功率 >90%
+_FETCH_RETRIES = 10
 
 
 def _summarize_batch(chat: ChatClient, batch: list[Paper]) -> list[str | None]:
@@ -214,7 +216,7 @@ def fetch_daily(
     )
     url = f"{_API}?search_query={urllib.parse.quote(query)}&sortBy=submittedDateDesc&max_results=200"
     papers = filter_papers(
-        parse_atom(fetch_text(url)),
+        parse_atom(fetch_text(url, retries=_FETCH_RETRIES)),
         settings.arxiv_keywords.split(","),
         since,
         now,

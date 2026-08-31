@@ -65,3 +65,16 @@ def test_exhausted_retries_raises_nanny(monkeypatch):
     with pytest.raises(NannyError, match="抓取失败"):
         fetch_text(URL, retries=2)
     assert sleeps == [2]  # 最后一次失败后不再退避
+
+
+def test_backoff_capped_at_16s(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("nanny.webfetch.time.sleep", lambda s: sleeps.append(s))
+
+    def fake_urlopen(req, timeout=None):
+        raise OSError("connection reset")
+
+    monkeypatch.setattr("nanny.webfetch.urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(NannyError, match="抓取失败"):
+        fetch_text(URL, retries=6)
+    assert sleeps == [2, 4, 8, 16, 16]  # 指数退避 16 秒封顶,高次数重试总耗时可承受

@@ -117,7 +117,7 @@ def _paper(n, day, title=None):
 
 
 def test_fetch_daily_dedup_and_window(monkeypatch, tmp_path):
-    monkeypatch.setattr(arxiv, "fetch_text", lambda url: ATOM)
+    monkeypatch.setattr(arxiv, "fetch_text", lambda url, **kw: ATOM)
     store = PaperStore(tmp_path / "s.json")
     s = Settings(arxiv_categories="cs.AI", arxiv_keywords="safety")
     # NOW-2天窗口覆盖两篇 fixture;关键词过滤掉猫片那篇
@@ -126,7 +126,7 @@ def test_fetch_daily_dedup_and_window(monkeypatch, tmp_path):
 
 
 def test_fetch_daily_failure_raises(monkeypatch, tmp_path):
-    def boom(url):
+    def boom(url, **kw):
         raise arxiv.NannyError("抓取失败:xxx")
 
     monkeypatch.setattr(arxiv, "fetch_text", boom)
@@ -140,7 +140,7 @@ def test_fetch_daily_failure_raises(monkeypatch, tmp_path):
 def test_fetch_daily_window_floored_and_capped(monkeypatch, tmp_path):
     urls = []
 
-    def spy(url):
+    def spy(url, **kw):
         urls.append(url)
         return ATOM
 
@@ -222,3 +222,17 @@ def test_run_digest_partial_send_notes_counts(tmp_path):
     arxiv.run_arxiv_digest(Settings(), FakeChat(), FlakyFeishu([True, False]), monitor, store=store)
     assert any("1/3 张卡片成功" in note for note in monitor.notes)
     assert store.take(10) == []  # 部分成功不回填,存储保持清空
+
+
+def test_fetch_daily_uses_patient_retries(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_fetch(url, timeout=15.0, retries=3):
+        seen["retries"] = retries
+        return ATOM
+
+    monkeypatch.setattr(arxiv, "fetch_text", fake_fetch)
+    arxiv.fetch_daily(
+        Settings(arxiv_keywords="safety"), store=PaperStore(tmp_path / "s.json"), now=NOW
+    )
+    assert seen["retries"] >= 10  # 本网络到 arxiv 高频抖动,抓取需要足够的重试耐心
