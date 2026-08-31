@@ -27,6 +27,7 @@ RAG 问答与日志监控已上线。本期新增两个飞书资讯机器人:
 | 决策点 | 结论 |
 |---|---|
 | 定时机制 | 应用内 daemon 定时线程(复用 ResourceMonitor 模式),零新依赖;错过的最近一期在启动时补发 |
+| 论文节奏 | **每天增量抓取**(默认 06:00,窗口近 2 天,URL 去重累积到 data/arxiv_store.json),**周二 09:00 统一发送**本周累积并发完清空;停机超 1 天时启动自动拉宽抓取窗口(上限 7 天) |
 | 论文口径 | 宽口径:类别(cs.AI/CL/CR/LG)+ 关键词(safety/alignment/robustness/jailbreak/red teaming/fairness/bias/guardrail/misuse/adversarial),均可配 |
 | 新闻来源 | HN + Solidot + The Verge + TechCrunch(默认四源,可配);Telegram/Twitter 不可行 |
 | 机器人 | 论文、新闻各建一个飞书自定义机器人,独立 webhook 配置 |
@@ -60,7 +61,8 @@ RAG 问答与日志监控已上线。本期新增两个飞书资讯机器人:
 | `ARXIV_WEBHOOK_URL` / `ARXIV_SECRET` | `arxiv_webhook_url` / `arxiv_secret` | 空 | 论文机器人;空 = 不启动论文任务 |
 | `NEWS_WEBHOOK_URL` / `NEWS_SECRET` | `news_webhook_url` / `news_secret` | 空 | 新闻机器人;空 = 不启动新闻任务 |
 | `ARXIV_WEEKDAY` | `arxiv_weekday` | 1 | 0=周一 … 6=周日(默认 1=周二) |
-| `ARXIV_SEND_TIME` | `arxiv_send_time` | `09:00` | HH:MM,非法值启动即中文报错 |
+| `ARXIV_FETCH_TIME` | `arxiv_fetch_time` | `06:00` | 每天增量抓取时刻(HH:MM) |
+| `ARXIV_SEND_TIME` | `arxiv_send_time` | `09:00` | 每周发送时刻(HH:MM),两者非法值启动即中文报错 |
 | `ARXIV_CATEGORIES` | `arxiv_categories` | `cs.AI,cs.CL,cs.CR,cs.LG` | 逗号分隔 |
 | `ARXIV_KEYWORDS` | `arxiv_keywords` | `safety,alignment,robustness,jailbreak,red teaming,fairness,bias,guardrail,misuse,adversarial` | 逗号分隔,标题/摘要小写子串匹配 |
 | `ARXIV_MAX_PAPERS` | `arxiv_max_papers` | 20 | 每期上限,按提交时间倒序取 |
@@ -91,14 +93,16 @@ RAG 问答与日志监控已上线。本期新增两个飞书资讯机器人:
 ### arxiv_digest.py
 
 - `Paper` dataclass:`title, url, abstract, published(datetime)`。
-- `build_query(categories, since, until) -> str`:`(cat:cs.AI OR …) AND (all:"safety" OR …) AND submittedDate:[YYYYMMDDHHMM TO YYYYMMDDHHMM]`——关键词进 API 查询预筛(否则 4 类一周数千篇拉不完),时间窗=今天回溯 7 天。
+- `PaperStore(path: Path)`:读写 `data/arxiv_store.json`(累积论文列表 + `last_fetch` 时间戳),`add(papers) -> int`(按 URL 去重追加,返回新增数)、`take(max_n) -> list[Paper]`(按 published 倒序取前 N 并清空)、`days_since_fetch(now) -> float | None`;原子写(临时文件替换)。
+- `build_query(categories, since, until) -> str`:`(cat:cs.AI OR …) AND (all:"safety" OR …) AND submittedDate:[YYYYMMDDHHMM TO YYYYMMDDHHMM]`——关键词进 API 查询预筛(否则 4 类一周数千篇拉不完)。
 - `parse_atom(xml_text) -> list[Paper]`:`xml.etree` 解析 entry 的 title / link@href / summary / published。
 - `filter_papers(papers, keywords, since, max_papers) -> list[Paper]` 纯函数:`published` 在窗口内 且 标题+摘要小写含任一关键词(API 的 all: 会匹配作者等元数据,本地按 title+abstract 复核),按 published 倒序取前 N。
 - `summarize(papers, chat) -> tuple[list[str | None], str | None]`:逐篇一句中文摘要(≤40 字,每 5 篇一次 LLM 调用,提示词要求按编号分行返回;单批解析失败该批置 None)+ 全部标题→3-5 句本周趋势综述;任何 LLM 失败不抛出,对应部分为 None。
-- `run_arxiv_digest(settings, chat, feishu, monitor) -> None`:fetch(经 webfetch)→ filter → summarize → 推送:
+- `fetch_daily(settings, chat=None, feishu=None, monitor=None) -> int`:抓取函数——窗口默认近 2 天(重叠一天防漏),若 `store.days_since_fetch(now)` 超过 1 天则拉宽到该天数(上限 7 天,超过 7 天按 7 天并记日志)→ webfetch 抓取 → parse → filter → `store.add`,返回新增数;抓取失败抛 NannyError(由调度器记日志,累积不丢)。供每日任务与 `__main__` 调用。
+- `run_arxiv_digest(settings, chat, feishu, monitor) -> None`:**发送函数**——`store.take(arxiv_max_papers)` → summarize → 推送:
   - 0 篇:单卡"📚 AI 安全论文周报:本期未检索到相关论文";
   - N>0:综述卡(蓝,标题含期数与日期区间)+ 每 5 篇一张卡(蓝),每篇两行:`[标题](链接)` + 摘要句(无摘要则只标题);综述缺失则并入首卡说明。
-- `if __name__ == "__main__"`:读 Settings 一次性执行,便于手动验收。
+- `if __name__ == "__main__"`:读 Settings 先 `fetch_daily` 再 `run_arxiv_digest`,便于手动验收。
 
 ### news_digest.py
 
@@ -114,7 +118,7 @@ RAG 问答与日志监控已上线。本期新增两个飞书资讯机器人:
 
 ### main.py 组装
 
-在现有监控组装之后:两个 webhook 各建一个 `FeishuClient`;`ScheduledTask("arxiv", …weekly…, run_arxiv_digest(…))` 与 `ScheduledTask("news", …daily…, run_news_digest(…))`,共享现有 `chat` 与 `monitor` 实例;webhook 为空的任务不构造不启动。
+在现有监控组装之后:两个 webhook 各建一个 `FeishuClient`;论文机器人注册两个任务——每日 `ScheduledTask("arxiv-fetch", …daily(fetch_time)…, fetch_daily(…))` 与每周 `ScheduledTask("arxiv-send", …weekly(weekday, send_time)…, run_arxiv_digest(…))`(共用同一个 `PaperStore`);新闻机器人注册 `ScheduledTask("news", …daily…, run_news_digest(…))`。共享现有 `chat` 与 `monitor` 实例;webhook 为空的任务不构造不启动。补发判定对 fetch 任务同样生效(停机期间漏抓的由拉宽窗口兜底)。
 
 ## 6. 错误处理
 
@@ -128,7 +132,7 @@ RAG 问答与日志监控已上线。本期新增两个飞书资讯机器人:
 
 - `test_webfetch.py`:stub urlopen——UA 头携带、成功返回、退避重试(前两次失败第三次成功)、彻底失败抛 NannyError;
 - `test_scheduler.py`:parse_hhmm 合法/非法;next_run_daily/weekly 今天未到/已过/跨周边界;TaskState 读写与原子性;补发判定与"补发只一次";
-- `test_arxiv.py`:fixture Atom 解析;filter_papers(时间窗/关键词复核/上限);build_query 生成;run_arxiv_digest 打桩端到端(多卡推送、0 篇卡、LLM 失败降级);
+- `test_arxiv.py`:fixture Atom 解析;filter_papers(时间窗/关键词复核/上限);build_query 生成;PaperStore 增删去重与原子写、days_since_fetch;fetch_daily 打桩(常规 2 天窗口/停机拉宽/上限 7 天);run_arxiv_digest 打桩端到端(多卡推送、0 篇卡、LLM 失败降级、发送后清空存储);
 - `test_news.py`:RSS 2.0 / Atom / HN JSON fixture 解析;normalize_url 去重;mix_news 轮转与凑满;单源失败跳过;run_news_digest 打桩端到端;
 - 既有 87 个测试保持全绿(新构造参数默认值、业务零改动)。
 
@@ -140,6 +144,7 @@ RAG 问答与日志监控已上线。本期新增两个飞书资讯机器人:
 ## 9. 风险与备注
 
 - arxiv `all:` 字段会匹配作者/注释等元数据,靠本地 title+abstract 复核兜底,仍可能有少量误召回——宽口径是用户确认的取舍;
+- 每日累积依赖服务常驻:停机期间漏抓的论文在下次启动时按"距上次抓取天数"拉宽窗口补抓(上限 7 天,更早的放弃并记日志);周二发送若停机错过,由启动补发兜底;
 - HN "front_page" 标签返回的是近期首页热度文,非严格"当日",对日报场景足够;
 - 卡片 30KB 上限:20 篇×(标题+链接+40 字摘要)≈10KB,5 篇/卡分卡后有充分余量;
 - 服务不常驻则定时任务不运行——补发机制兜住"偶尔重启",长期停机属于使用方式问题(README 说明);
