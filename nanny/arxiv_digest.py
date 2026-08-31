@@ -229,18 +229,22 @@ def run_arxiv_digest(
     monitor: Monitor | None = None,
     store: PaperStore | None = None,
 ) -> None:
-    """周二发送:取累积最新 N 篇 → LLM 摘要 → 分卡推送 → 清空存储。"""
+    """周二发送:取累积最新 N 篇 → LLM 摘要 → 分卡推送 → 清空存储;全部卡片失败则回填,下周重试。"""
     store = store or PaperStore(Path(settings.data_dir) / "arxiv_store.json")
     papers = store.take(settings.arxiv_max_papers)
     today = datetime.now()
     if not papers:
-        feishu.send("info", "📚 AI 安全论文周报", ["本期未检索到相关论文,下周二见。"])
+        ok = feishu.send("info", "📚 AI 安全论文周报", ["本期未检索到相关论文,下周二见。"])
+        if not ok and monitor:
+            monitor.note("论文周报推送失败(本期无论文)")
         return
     abstracts, overview = summarize(papers, chat)
     range_label = f"{(today - timedelta(days=6)).strftime('%m-%d')}–{today.strftime('%m-%d')}"
     head = overview or "本期综述生成失败,可直接浏览下方论文列表。"
-    feishu.send("info", f"📚 AI 安全论文周报({range_label},共 {len(papers)} 篇)",
-                [head, "按提交时间倒序,标题可点击查看原文。"])
+    results: list[bool] = [
+        feishu.send("info", f"📚 AI 安全论文周报({range_label},共 {len(papers)} 篇)",
+                    [head, "按提交时间倒序,标题可点击查看原文。"])
+    ]
     for i in range(0, len(papers), _BATCH):
         chunk = papers[i : i + _BATCH]
         lines: list[str] = []
@@ -249,9 +253,16 @@ def run_arxiv_digest(
             lines.append(f"**{idx}. [{p.title}]({p.url})**")
             if abstracts[idx - 1]:
                 lines.append(abstracts[idx - 1])  # type: ignore[index]
-        feishu.send("info", f"📚 论文列表({i // _BATCH + 1}/{(len(papers) + _BATCH - 1) // _BATCH})", lines)
+        results.append(
+            feishu.send("info", f"📚 论文列表({i // _BATCH + 1}/{(len(papers) + _BATCH - 1) // _BATCH})", lines)
+        )
+    if not any(results):
+        store.add(papers, now=datetime.now())  # 全部卡片失败:回填本周论文,下周二重试
+        if monitor:
+            monitor.note(f"论文周报推送全部失败({len(papers)} 篇已回填,下周二重试)")
+        return
     if monitor:
-        monitor.note(f"论文周报已发送:{len(papers)} 篇")
+        monitor.note(f"论文周报已发送:{sum(results)}/{len(results)} 张卡片成功,共 {len(papers)} 篇")
 
 
 if __name__ == "__main__":

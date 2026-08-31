@@ -167,3 +167,37 @@ def test_run_digest_empty_week(tmp_path):
     feishu = FakeFeishu()
     arxiv.run_arxiv_digest(Settings(), FakeChat(), feishu, store=PaperStore(tmp_path / "s.json"))
     assert len(feishu.sent) == 1 and "未检索到" in feishu.sent[0][2][0]
+
+
+class FlakyFeishu(FakeFeishu):
+    """按 send 调用次数依次返回 ok 序列;耗尽后沿用最后一个值。"""
+
+    def __init__(self, ok_sequence):
+        super().__init__()
+        self.ok_sequence = list(ok_sequence)
+
+    def send(self, level, title, lines):
+        super().send(level, title, lines)  # 保留 sent 记录
+        if len(self.ok_sequence) > 1:
+            return self.ok_sequence.pop(0)
+        return self.ok_sequence[0]
+
+
+def test_run_digest_all_sends_fail_refills_store(tmp_path):
+    store = PaperStore(tmp_path / "s.json")
+    store.add([_paper(n, n) for n in range(1, 7)], now=NOW)
+    monitor = FakeMonitor()
+    arxiv.run_arxiv_digest(Settings(), FakeChat(), FlakyFeishu([False]), monitor, store=store)
+    # 全部卡片失败:本周论文回填存储(下周二重试),并如实记录
+    assert [p.url for p in store.take(10)] == [f"https://arxiv.org/abs/{n}" for n in (6, 5, 4, 3, 2, 1)]
+    assert any("推送全部失败" in note for note in monitor.notes)
+
+
+def test_run_digest_partial_send_notes_counts(tmp_path):
+    store = PaperStore(tmp_path / "s.json")
+    store.add([_paper(n, n) for n in range(1, 7)], now=NOW)
+    monitor = FakeMonitor()
+    # 3 张卡:首卡(综述)成功,两张列表卡失败
+    arxiv.run_arxiv_digest(Settings(), FakeChat(), FlakyFeishu([True, False]), monitor, store=store)
+    assert any("1/3 张卡片成功" in note for note in monitor.notes)
+    assert store.take(10) == []  # 部分成功不回填,存储保持清空
