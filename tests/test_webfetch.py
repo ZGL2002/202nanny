@@ -38,7 +38,8 @@ def test_success_returns_text_with_browser_ua(monkeypatch):
 
 
 def test_retries_then_succeeds(monkeypatch):
-    monkeypatch.setattr("nanny.webfetch.time.sleep", lambda s: None)
+    sleeps = []
+    monkeypatch.setattr("nanny.webfetch.time.sleep", lambda s: sleeps.append(s))
     calls = []
 
     def fake_urlopen(req, timeout=None):
@@ -50,10 +51,12 @@ def test_retries_then_succeeds(monkeypatch):
     monkeypatch.setattr("nanny.webfetch.urllib.request.urlopen", fake_urlopen)
     assert fetch_text(URL) == "good"
     assert len(calls) == 3  # 2 次失败 + 第 3 次成功
+    assert sleeps == [2, 4]  # 规格钉死的退避间隔(2/4/8 秒)的前两档
 
 
 def test_exhausted_retries_raises_nanny(monkeypatch):
-    monkeypatch.setattr("nanny.webfetch.time.sleep", lambda s: None)
+    sleeps = []
+    monkeypatch.setattr("nanny.webfetch.time.sleep", lambda s: sleeps.append(s))
 
     def fake_urlopen(req, timeout=None):
         raise OSError("connection refused")
@@ -61,3 +64,4 @@ def test_exhausted_retries_raises_nanny(monkeypatch):
     monkeypatch.setattr("nanny.webfetch.urllib.request.urlopen", fake_urlopen)
     with pytest.raises(NannyError, match="抓取失败"):
         fetch_text(URL, retries=2)
+    assert sleeps == [2]  # 最后一次失败后不再退避

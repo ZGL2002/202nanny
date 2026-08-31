@@ -21,5 +21,5 @@ def fetch_text(url: str, timeout: float = 15.0, retries: int = 3) -> str:
         except Exception as e:  # 网络错误、HTTP 错误、超时统一退避(arxiv 限流实测教训)
             last_error = str(e)
             if attempt < retries - 1:
-                time.sleep(2**attempt)
+                time.sleep(2 ** (attempt + 1))
     raise NannyError(f"抓取失败({url}):{last_error}")
