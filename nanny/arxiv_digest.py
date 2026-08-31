@@ -202,7 +202,7 @@ def fetch_daily(
     days = store.days_since_fetch(now)
     window = 2.0
     if days is not None and days > 1:
-        window = min(days, 7.0)
+        window = min(max(days, 2.0), 7.0)
         if days > 7 and monitor:
             monitor.note(f"距上次论文抓取 {days:.0f} 天,超过 7 天窗口的部分放弃")
     since = now - timedelta(days=window)

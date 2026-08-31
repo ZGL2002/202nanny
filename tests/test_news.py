@@ -143,3 +143,19 @@ def test_run_digest_llm_failure_omits_overview(monkeypatch):
     news.run_news_digest(Settings(news_sources="solidot", news_max_items=2), chat, feishu)
     assert len(feishu.sent) == 1
     assert feishu.sent[0][2][0].startswith("[")  # 综述省略,首行直接是新闻
+
+
+class FailingFeishu(FakeFeishu):
+    def send(self, level, title, lines):
+        super().send(level, title, lines)
+        return False
+
+
+def test_run_digest_send_failure_notes_skipped(monkeypatch):
+    monkeypatch.setattr(news, "fetch_text", lambda url: RSS)
+    m = FakeMonitor()
+    feishu = FailingFeishu()
+    news.run_news_digest(Settings(news_sources="solidot", news_max_items=2), FakeChat(), feishu, monitor=m)
+    assert len(feishu.sent) == 1  # 卡仍尝试发送
+    assert any("推送失败" in n for n in m.notes)  # 日志如实记失败
+    assert not any("已发送" in n for n in m.notes)  # 不再误报成功

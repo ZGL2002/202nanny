@@ -53,7 +53,7 @@ conda run -n nanny python main.py
 - **筛选口径与来源**:论文按 arxiv 类别 + 关键词筛选(`ARXIV_CATEGORIES` / `ARXIV_KEYWORDS` 均可配置);新闻默认源为 Hacker News、Solidot、The Verge、TechCrunch(`NEWS_SOURCES` 可删减)。
 - **手动验收**:配好 webhook 后执行 `conda run -n nanny python -m nanny.arxiv_digest` 或 `conda run -n nanny python -m nanny.news_digest`,立即出一期。
 
-已知局限:Telegram(服务器网络不可达)与 Twitter/X(无免费 API)不支持;服务停机期间的论文抓取在下次启动按「距上次抓取天数」拉宽窗口补抓(上限 7 天);错过的发送在下次启动时补发最近一期,发送失败则本期放弃。
+已知局限:Telegram(服务器网络不可达)与 Twitter/X(无免费 API)不支持;arxiv 官方 API 对频率敏感,抓取带 2/4/8 秒退避重试,偶发限流会自动重试,连续失败则本期跳过、下一周期自愈;服务停机期间的论文抓取在下次启动按「距上次抓取天数」拉宽窗口补抓(上限 7 天);错过的发送在下次启动时补发最近一期,发送失败则本期放弃。
 
 ## 开发
 

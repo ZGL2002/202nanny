@@ -59,7 +59,12 @@ class TaskState:
 
     def get(self, name: str) -> datetime | None:
         raw = self._data.get(name)
-        return datetime.fromisoformat(raw) if raw else None
+        if not raw:
+            return None
+        try:
+            return datetime.fromisoformat(raw)
+        except ValueError:
+            return None  # 单键损坏按无状态处理,与加载层的容忍一致
 
     def set(self, name: str, when: datetime) -> None:
         self._data[name] = when.isoformat()

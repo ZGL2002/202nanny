@@ -161,7 +161,11 @@ def run_news_digest(
     except Exception:
         pass
     lines = ([overview] if overview else []) + [f"[{it.title}]({it.url})|{it.source}" for it in items]
-    feishu.send("info", f"📰 科技日报 {datetime.now().strftime('%Y-%m-%d')}", lines)
+    ok = feishu.send("info", f"📰 科技日报 {datetime.now().strftime('%Y-%m-%d')}", lines)
+    if not ok:
+        if monitor:
+            monitor.note(f"科技日报推送失败({len(items)} 条已跳过)")
+        return
     if monitor:
         monitor.note(f"科技日报已发送:{len(items)} 条(来源:{','.join(by_source)})")
 

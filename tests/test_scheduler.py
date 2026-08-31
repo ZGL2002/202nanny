@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta
 
 import pytest
@@ -55,6 +56,14 @@ def test_task_state_roundtrip(tmp_path):
     st2 = TaskState(tmp_path / "digest_state.json")
     st2.set("arxiv-fetch", when)
     assert TaskState(tmp_path / "digest_state.json").get("arxiv-fetch") == when  # 其他键不受影响
+
+
+def test_task_state_corrupt_timestamp_tolerated(tmp_path):
+    p = tmp_path / "digest_state.json"
+    p.write_text(json.dumps({"news": "not-a-timestamp", "arxiv-fetch": "2026-08-31T09:00:00"}), encoding="utf-8")
+    st = TaskState(p)
+    assert st.get("news") is None  # 单键损坏按无状态处理,不抛
+    assert st.get("arxiv-fetch") == datetime(2026, 8, 31, 9, 0)  # 其他键不受影响
 
 
 class FakeMonitor:

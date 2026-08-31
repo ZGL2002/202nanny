@@ -137,6 +137,27 @@ def test_fetch_daily_failure_raises(monkeypatch, tmp_path):
     assert store.days_since_fetch(NOW) is None  # 失败不更新 last_fetch
 
 
+def test_fetch_daily_window_floored_and_capped(monkeypatch, tmp_path):
+    urls = []
+
+    def spy(url):
+        urls.append(url)
+        return ATOM
+
+    monkeypatch.setattr(arxiv, "fetch_text", spy)
+    s = Settings(arxiv_keywords="safety")
+    # 停机 1.5 天:窗口下限 2 天,保住「重叠一天防漏」的余量
+    store = PaperStore(tmp_path / "s.json")
+    store.add([_paper(1, 1)], now=NOW - timedelta(days=1.5))
+    arxiv.fetch_daily(s, store=store, now=NOW)
+    assert "202608291200" in urls[0]  # 窗口起点 = NOW - 2 天,而非 1.5 天
+    # 停机 10 天:窗口拉宽但封顶 7 天
+    urls.clear()
+    store.add([_paper(2, 2)], now=NOW - timedelta(days=10))
+    arxiv.fetch_daily(s, store=store, now=NOW)
+    assert "202608241200" in urls[0]  # 窗口起点 = NOW - 7 天
+
+
 def test_run_digest_multi_cards_and_clear(tmp_path):
     papers = [_paper(1, 1), _paper(2, 2), _paper(3, 3), _paper(4, 4), _paper(5, 5), _paper(6, 6)]
     chat = FakeChat(replies=["1. 摘要一\n2. 摘要二\n3. 摘要三\n4. 摘要四\n5. 摘要五", "6. 摘要六", "本周综述文本"])
