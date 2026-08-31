@@ -32,6 +32,22 @@ class Settings:
     net_alert_mbps: int = 100
     monitor_confirm_ticks: int = 3
     resource_realert_minutes: int = 30
+    arxiv_webhook_url: str = ""
+    arxiv_secret: str = ""
+    news_webhook_url: str = ""
+    news_secret: str = ""
+    arxiv_weekday: int = 1  # 0=周一 … 6=周日
+    arxiv_fetch_time: str = "06:00"
+    arxiv_send_time: str = "09:00"
+    arxiv_categories: str = "cs.AI,cs.CL,cs.CR,cs.LG"
+    arxiv_keywords: str = (
+        "safety,alignment,robustness,jailbreak,red teaming,"
+        "fairness,bias,guardrail,misuse,adversarial"
+    )
+    arxiv_max_papers: int = 20
+    news_send_time: str = "09:00"
+    news_max_items: int = 20
+    news_sources: str = "hn,solidot,verge,techcrunch"
 
     @classmethod
     def load(cls, env_file: str = ".env") -> "Settings":
@@ -77,6 +93,19 @@ class Settings:
         s.net_alert_mbps = get_int("NET_ALERT_MBPS", s.net_alert_mbps)
         s.monitor_confirm_ticks = get_int("MONITOR_CONFIRM_TICKS", s.monitor_confirm_ticks)
         s.resource_realert_minutes = get_int("RESOURCE_REALERT_MINUTES", s.resource_realert_minutes)
+        s.arxiv_webhook_url = get("ARXIV_WEBHOOK_URL", s.arxiv_webhook_url)
+        s.arxiv_secret = get("ARXIV_SECRET", s.arxiv_secret)
+        s.news_webhook_url = get("NEWS_WEBHOOK_URL", s.news_webhook_url)
+        s.news_secret = get("NEWS_SECRET", s.news_secret)
+        s.arxiv_weekday = get_int("ARXIV_WEEKDAY", s.arxiv_weekday)
+        s.arxiv_fetch_time = get("ARXIV_FETCH_TIME", s.arxiv_fetch_time)
+        s.arxiv_send_time = get("ARXIV_SEND_TIME", s.arxiv_send_time)
+        s.arxiv_categories = get("ARXIV_CATEGORIES", s.arxiv_categories)
+        s.arxiv_keywords = get("ARXIV_KEYWORDS", s.arxiv_keywords)
+        s.arxiv_max_papers = get_int("ARXIV_MAX_PAPERS", s.arxiv_max_papers)
+        s.news_send_time = get("NEWS_SEND_TIME", s.news_send_time)
+        s.news_max_items = get_int("NEWS_MAX_ITEMS", s.news_max_items)
+        s.news_sources = get("NEWS_SOURCES", s.news_sources)
 
         missing = [
             n for n, v in (("LLM_API_KEY", s.llm_api_key), ("EMBEDDING_API_KEY", s.embedding_api_key)) if not v

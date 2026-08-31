@@ -116,3 +116,49 @@ def test_monitor_env_overrides(tmp_path, monkeypatch):
     assert s.net_alert_mbps == 50
     assert s.monitor_confirm_ticks == 5
     assert s.resource_realert_minutes == 15
+
+
+def test_digest_defaults(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "sk-a")
+    monkeypatch.setenv("EMBEDDING_API_KEY", "sk-b")
+    s = Settings.load(env_file=str(tmp_path / ".env"))
+    assert s.arxiv_webhook_url == ""
+    assert s.arxiv_secret == ""
+    assert s.news_webhook_url == ""
+    assert s.news_secret == ""
+    assert s.arxiv_weekday == 1
+    assert s.arxiv_fetch_time == "06:00"
+    assert s.arxiv_send_time == "09:00"
+    assert s.arxiv_categories == "cs.AI,cs.CL,cs.CR,cs.LG"
+    assert "safety" in s.arxiv_keywords and "alignment" in s.arxiv_keywords
+    assert s.arxiv_max_papers == 20
+    assert s.news_send_time == "09:00"
+    assert s.news_max_items == 20
+    assert s.news_sources == "hn,solidot,verge,techcrunch"
+
+
+def test_digest_env_overrides(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_API_KEY", "sk-a")
+    monkeypatch.setenv("EMBEDDING_API_KEY", "sk-b")
+    for k, v in {
+        "ARXIV_WEBHOOK_URL": "https://open.feishu.cn/open-apis/bot/v2/hook/p",
+        "ARXIV_SECRET": "sp",
+        "NEWS_WEBHOOK_URL": "https://open.feishu.cn/open-apis/bot/v2/hook/n",
+        "ARXIV_WEEKDAY": "3",
+        "ARXIV_FETCH_TIME": "07:30",
+        "ARXIV_SEND_TIME": "10:00",
+        "ARXIV_MAX_PAPERS": "15",
+        "NEWS_MAX_ITEMS": "10",
+        "NEWS_SOURCES": "hn,solidot",
+    }.items():
+        monkeypatch.setenv(k, v)
+    s = Settings.load(env_file=str(tmp_path / ".env"))
+    assert s.arxiv_webhook_url.endswith("hook/p")
+    assert s.arxiv_secret == "sp"
+    assert s.news_webhook_url.endswith("hook/n")
+    assert s.arxiv_weekday == 3
+    assert s.arxiv_fetch_time == "07:30"
+    assert s.arxiv_send_time == "10:00"
+    assert s.arxiv_max_papers == 15
+    assert s.news_max_items == 10
+    assert s.news_sources == "hn,solidot"
