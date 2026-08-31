@@ -1,10 +1,18 @@
 import json
 import os
 import re
+import urllib.parse
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
+
+from .config import Settings
+from .errors import NannyError
+from .feishu import FeishuClient
+from .llm import ChatClient
+from .monitor import Monitor
+from .webfetch import fetch_text
 
 _ATOM_NS = {"a": "http://www.w3.org/2005/Atom"}
 
@@ -136,3 +144,124 @@ def filter_papers(
     out = [p for p in papers if since <= p.published <= until and hit(p)]
     out.sort(key=lambda p: p.published, reverse=True)
     return out[:max_papers] if max_papers else out
+
+
+_BATCH = 5
+_API = "https://export.arxiv.org/api/query"
+
+
+def _summarize_batch(chat: ChatClient, batch: list[Paper]) -> list[str | None]:
+    prompt = "\n".join(
+        f"{i + 1}. {p.title}\n   摘要:{p.abstract[:600]}" for i, p in enumerate(batch)
+    )
+    text = chat.chat(
+        "你是论文摘要助手。对下面每篇论文各输出一行:编号. 一句中文摘要(不超过 40 字,说清它做了什么)。"
+        "只输出这些行,不要任何其他内容。",
+        prompt,
+    )
+    result: list[str | None] = [None] * len(batch)
+    for line in text.strip().splitlines():
+        m = re.match(r"^(\d+)[.、:]\s*(.+)$", line.strip())
+        if m:
+            idx = int(m.group(1)) - 1
+            if 0 <= idx < len(batch):
+                result[idx] = m.group(2)[:60]
+    return result
+
+
+def summarize(papers: list[Paper], chat: ChatClient) -> tuple[list[str | None], str | None]:
+    """逐篇一句中文摘要(每 5 篇一次调用)+ 全部标题→本周综述;任何失败降级为 None,不抛出。"""
+    abstracts: list[str | None] = [None] * len(papers)
+    for i in range(0, len(papers), _BATCH):
+        try:
+            abstracts[i : i + _BATCH] = _summarize_batch(chat, papers[i : i + _BATCH])
+        except Exception:
+            continue
+    overview: str | None = None
+    try:
+        titles = "\n".join(f"{i + 1}. {p.title}" for i, p in enumerate(papers))
+        overview = chat.chat(
+            "你是论文周报助手。根据论文标题归纳本周 AI 安全研究的 3-5 句中文趋势综述,"
+            "不要罗列标题,直接输出综述正文。",
+            titles,
+        ).strip() or None
+    except Exception:
+        pass
+    return abstracts, overview
+
+
+def fetch_daily(
+    settings: Settings,
+    store: PaperStore | None = None,
+    monitor: Monitor | None = None,
+    now: datetime | None = None,
+) -> int:
+    """每日增量抓取:窗口近 2 天(重叠一天防漏);停机超 1 天则拉宽到距上次抓取天数,上限 7 天。"""
+    now = now or datetime.now()
+    store = store or PaperStore(Path(settings.data_dir) / "arxiv_store.json")
+    days = store.days_since_fetch(now)
+    window = 2.0
+    if days is not None and days > 1:
+        window = min(days, 7.0)
+        if days > 7 and monitor:
+            monitor.note(f"距上次论文抓取 {days:.0f} 天,超过 7 天窗口的部分放弃")
+    since = now - timedelta(days=window)
+    query = build_query(
+        [c for c in settings.arxiv_categories.split(",")],
+        [k for k in settings.arxiv_keywords.split(",")],
+        since,
+        now,
+    )
+    url = f"{_API}?search_query={urllib.parse.quote(query)}&sortBy=submittedDateDesc&max_results=200"
+    papers = filter_papers(
+        parse_atom(fetch_text(url)),
+        settings.arxiv_keywords.split(","),
+        since,
+        now,
+    )
+    return store.add(papers, now=now)
+
+
+def run_arxiv_digest(
+    settings: Settings,
+    chat: ChatClient,
+    feishu: FeishuClient,
+    monitor: Monitor | None = None,
+    store: PaperStore | None = None,
+) -> None:
+    """周二发送:取累积最新 N 篇 → LLM 摘要 → 分卡推送 → 清空存储。"""
+    store = store or PaperStore(Path(settings.data_dir) / "arxiv_store.json")
+    papers = store.take(settings.arxiv_max_papers)
+    today = datetime.now()
+    if not papers:
+        feishu.send("info", "📚 AI 安全论文周报", ["本期未检索到相关论文,下周二见。"])
+        return
+    abstracts, overview = summarize(papers, chat)
+    range_label = f"{(today - timedelta(days=6)).strftime('%m-%d')}–{today.strftime('%m-%d')}"
+    head = overview or "本期综述生成失败,可直接浏览下方论文列表。"
+    feishu.send("info", f"📚 AI 安全论文周报({range_label},共 {len(papers)} 篇)",
+                [head, "按提交时间倒序,标题可点击查看原文。"])
+    for i in range(0, len(papers), _BATCH):
+        chunk = papers[i : i + _BATCH]
+        lines: list[str] = []
+        for j, p in enumerate(chunk):
+            idx = i + j + 1
+            lines.append(f"**{idx}. [{p.title}]({p.url})**")
+            if abstracts[idx - 1]:
+                lines.append(abstracts[idx - 1])  # type: ignore[index]
+        feishu.send("info", f"📚 论文列表({i // _BATCH + 1}/{(len(papers) + _BATCH - 1) // _BATCH})", lines)
+    if monitor:
+        monitor.note(f"论文周报已发送:{len(papers)} 篇")
+
+
+if __name__ == "__main__":
+    s = Settings.load()
+    if not s.arxiv_webhook_url:
+        raise SystemExit("未配置 ARXIV_WEBHOOK_URL,请参考 .env.example")
+    _monitor = Monitor(None, log_dir=s.log_dir)
+    _chat = ChatClient(s.llm_base_url, s.llm_api_key, s.llm_model)
+    _feishu = FeishuClient(s.arxiv_webhook_url, s.arxiv_secret)
+    _store = PaperStore(Path(s.data_dir) / "arxiv_store.json")
+    _n = fetch_daily(s, store=_store, monitor=_monitor)
+    _monitor.note(f"手动抓取新增 {_n} 篇")
+    run_arxiv_digest(s, _chat, _feishu, monitor=_monitor, store=_store)

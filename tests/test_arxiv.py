@@ -1,6 +1,9 @@
 import json
 from datetime import datetime, timedelta
 
+import pytest
+
+import nanny.arxiv_digest as arxiv
 from nanny.arxiv_digest import (
     Paper,
     PaperStore,
@@ -8,6 +11,7 @@ from nanny.arxiv_digest import (
     filter_papers,
     parse_atom,
 )
+from nanny.config import Settings
 
 NOW = datetime(2026, 8, 31, 12, 0)
 
@@ -74,3 +78,92 @@ def test_paper_store_add_dedup_and_take(tmp_path):
     taken = store2.take(1)  # 倒序取最新 1 篇,并清空全部
     assert [p.title for p in taken] == ["B"]
     assert PaperStore(tmp_path / "arxiv_store.json").take(10) == []
+
+
+class FakeChat:
+    """按调用次数依次返回预设回复;raise_at 触发异常验证降级。"""
+
+    def __init__(self, replies=None, raise_at=None):
+        self.replies = list(replies or [])
+        self.raise_at = raise_at
+        self.calls = []
+
+    def chat(self, system, user):
+        self.calls.append(user)
+        if self.raise_at is not None and len(self.calls) > self.raise_at:
+            raise RuntimeError("LLM down")
+        return self.replies.pop(0) if self.replies else "默认回复"
+
+
+class FakeFeishu:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, level, title, lines):
+        self.sent.append((level, title, list(lines)))
+        return True
+
+
+class FakeMonitor:
+    def __init__(self):
+        self.notes = []
+
+    def note(self, message):
+        self.notes.append(message)
+
+
+def _paper(n, day, title=None):
+    return Paper(title or f"Paper {n}", f"https://arxiv.org/abs/{n}", "about safety", datetime(2026, 8, 20 + day))
+
+
+def test_fetch_daily_dedup_and_window(monkeypatch, tmp_path):
+    monkeypatch.setattr(arxiv, "fetch_text", lambda url: ATOM)
+    store = PaperStore(tmp_path / "s.json")
+    s = Settings(arxiv_categories="cs.AI", arxiv_keywords="safety")
+    # NOW-2天窗口覆盖两篇 fixture;关键词过滤掉猫片那篇
+    assert arxiv.fetch_daily(s, store=store, now=NOW) == 1
+    assert arxiv.fetch_daily(s, store=store, now=NOW) == 0  # 第二次 URL 去重
+
+
+def test_fetch_daily_failure_raises(monkeypatch, tmp_path):
+    def boom(url):
+        raise arxiv.NannyError("抓取失败:xxx")
+
+    monkeypatch.setattr(arxiv, "fetch_text", boom)
+    store = PaperStore(tmp_path / "s.json")
+
+    with pytest.raises(arxiv.NannyError):
+        arxiv.fetch_daily(Settings(arxiv_keywords="safety"), store=store, now=NOW)
+    assert store.days_since_fetch(NOW) is None  # 失败不更新 last_fetch
+
+
+def test_run_digest_multi_cards_and_clear(tmp_path):
+    papers = [_paper(1, 1), _paper(2, 2), _paper(3, 3), _paper(4, 4), _paper(5, 5), _paper(6, 6)]
+    chat = FakeChat(replies=["1. 摘要一\n2. 摘要二\n3. 摘要三\n4. 摘要四\n5. 摘要五", "6. 摘要六", "本周综述文本"])
+    feishu = FakeFeishu()
+    store = PaperStore(tmp_path / "s.json")
+    store.add(papers, now=NOW)
+    s = Settings(arxiv_max_papers=20)
+    arxiv.run_arxiv_digest(s, chat, feishu, store=store)
+    assert len(feishu.sent) == 3  # 综述卡 + 2 张列表卡(5 篇/卡)
+    assert "周报" in feishu.sent[0][1] and "共 6 篇" in feishu.sent[0][1]
+    assert "本周综述文本" in feishu.sent[0][2][0]
+    assert "https://arxiv.org/abs/6" in feishu.sent[1][2][0]  # 最新(08-26)排在第一
+    assert "摘要一" in feishu.sent[1][2][1]
+    assert store.take(10) == []  # 发送后存储已清空
+
+
+def test_run_digest_llm_failure_degrades(tmp_path):
+    store = PaperStore(tmp_path / "s.json")
+    store.add([_paper(1, 1)], now=NOW)
+    feishu = FakeFeishu()
+    arxiv.run_arxiv_digest(Settings(), FakeChat(raise_at=0), feishu, store=store)
+    assert len(feishu.sent) == 2  # 综述缺失并入首卡说明 + 1 张列表卡,推送不中断
+    assert "综述" in "".join(feishu.sent[0][2][0]) or "综述" in feishu.sent[0][2][0]
+    assert "https://arxiv.org/abs/1" in feishu.sent[1][2][0]
+
+
+def test_run_digest_empty_week(tmp_path):
+    feishu = FakeFeishu()
+    arxiv.run_arxiv_digest(Settings(), FakeChat(), feishu, store=PaperStore(tmp_path / "s.json"))
+    assert len(feishu.sent) == 1 and "未检索到" in feishu.sent[0][2][0]
