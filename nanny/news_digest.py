@@ -1,6 +1,15 @@
 import json
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from datetime import datetime
+from typing import Callable
+
+from .config import Settings
+from .errors import NannyError
+from .feishu import FeishuClient
+from .llm import ChatClient
+from .monitor import Monitor
+from .webfetch import fetch_text
 
 _ATOM = "{http://www.w3.org/2005/Atom}"
 
@@ -80,3 +89,90 @@ def mix_news(items_by_source: dict[str, list[NewsItem]], total: int) -> list[New
         if not progressed:
             break  # 全部源都已耗尽
     return out
+
+
+_SOURCES: dict[str, Callable[[], list[NewsItem]]] = {}
+
+
+def register(name: str) -> Callable:
+    def deco(fn: Callable) -> Callable:
+        _SOURCES[name] = fn
+        return fn
+
+    return deco
+
+
+@register("hn")
+def _fetch_hn() -> list[NewsItem]:
+    return parse_hn(fetch_text("https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=30"))
+
+
+@register("solidot")
+def _fetch_solidot() -> list[NewsItem]:
+    return parse_feed(fetch_text("https://www.solidot.org/index.rss"), "Solidot")
+
+
+@register("verge")
+def _fetch_verge() -> list[NewsItem]:
+    return parse_feed(fetch_text("https://www.theverge.com/rss/index.xml"), "The Verge")
+
+
+@register("techcrunch")
+def _fetch_techcrunch() -> list[NewsItem]:
+    return parse_feed(fetch_text("https://techcrunch.com/feed/"), "TechCrunch")
+
+
+def known_sources() -> list[str]:
+    return sorted(_SOURCES)
+
+
+def run_news_digest(
+    settings: Settings,
+    chat: ChatClient,
+    feishu: FeishuClient,
+    monitor: Monitor | None = None,
+) -> None:
+    """每日执行:抓取启用源 → 去重混排取 N 条 → LLM 综述 → 单卡推送。"""
+    by_source: dict[str, list[NewsItem]] = {}
+    for name in (s.strip() for s in settings.news_sources.split(",")):
+        if not name:
+            continue
+        fn = _SOURCES.get(name)
+        if fn is None:
+            raise NannyError(f"未知新闻源:{name}(可选:{'、'.join(known_sources())})")
+        try:
+            by_source[name] = fn()
+        except Exception as e:  # 单源失败跳过,不拖垮整期
+            if monitor:
+                monitor.note(f"新闻源 {name} 抓取失败(已跳过):{e}")
+    if not by_source:
+        if monitor:
+            monitor.note("全部新闻源抓取失败,本期科技日报跳过")
+        return
+    items = mix_news(by_source, settings.news_max_items)
+    overview: str | None = None
+    try:
+        titles = "\n".join(f"- [{it.source}] {it.title}" for it in items)
+        overview = chat.chat(
+            "你是科技新闻编辑。根据今天的新闻标题,用中文归纳 3-5 句今日热点(按主题组织,提到具体事件),"
+            "直接输出归纳正文。",
+            titles,
+        ).strip() or None
+    except Exception:
+        pass
+    lines = ([overview] if overview else []) + [f"[{it.title}]({it.url})|{it.source}" for it in items]
+    feishu.send("info", f"📰 科技日报 {datetime.now().strftime('%Y-%m-%d')}", lines)
+    if monitor:
+        monitor.note(f"科技日报已发送:{len(items)} 条(来源:{','.join(by_source)})")
+
+
+if __name__ == "__main__":
+    s = Settings.load()
+    if not s.news_webhook_url:
+        raise SystemExit("未配置 NEWS_WEBHOOK_URL,请参考 .env.example")
+    run_news_digest(
+        s,
+        ChatClient(s.llm_base_url, s.llm_api_key, s.llm_model),
+        FeishuClient(s.news_webhook_url, s.news_secret),
+        Monitor(None, log_dir=s.log_dir),
+    )

@@ -1,3 +1,5 @@
+import nanny.news_digest as news
+from nanny.config import Settings
 from nanny.news_digest import NewsItem, mix_news, normalize_url, parse_feed, parse_hn
 
 RSS = """<?xml version="1.0"?>
@@ -53,3 +55,91 @@ def test_mix_news_round_robin_and_dedupe():
     out2 = mix_news({"a": a, "b": b}, 10)
     assert len(out2) == 6  # 凑不满时全给
     assert mix_news({}, 5) == []
+
+
+class FakeChat:
+    def __init__(self, reply="今日热点综述。"):
+        self.reply = reply
+        self.calls = []
+
+    def chat(self, system, user):
+        self.calls.append(user)
+        return self.reply
+
+
+class FakeFeishu:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, level, title, lines):
+        self.sent.append((level, title, list(lines)))
+        return True
+
+
+class FakeMonitor:
+    def __init__(self):
+        self.notes = []
+
+    def note(self, message):
+        self.notes.append(message)
+
+
+def test_known_sources_registry():
+    assert set(news.known_sources()) >= {"hn", "solidot", "verge", "techcrunch"}
+
+
+def test_run_digest_single_card(monkeypatch):
+    monkeypatch.setattr(news, "fetch_text", lambda url: HN_JSON if "algolia" in url else RSS)
+    chat = FakeChat()
+    feishu = FakeFeishu()
+    s = Settings(news_sources="hn,solidot", news_max_items=4)
+    news.run_news_digest(s, chat, feishu)
+    assert len(feishu.sent) == 1  # 单卡
+    level, title, lines = feishu.sent[0]
+    assert "科技日报" in title and level == "info"
+    assert lines[0] == "今日热点综述。"
+    joined = "\n".join(lines)
+    assert "Show HN: A new database" in joined and "量子计算机新突破" in joined
+    assert "|Hacker News" in joined and "|Solidot" in joined
+    assert len(chat.calls) == 1  # 只调一次 LLM(综述)
+
+
+def test_run_digest_one_source_fails_others_survive(monkeypatch):
+    def flaky(url):
+        if "algolia" in url:
+            raise news.NannyError("抓取失败:hn")
+        return RSS
+
+    monkeypatch.setattr(news, "fetch_text", flaky)
+    m = FakeMonitor()
+    feishu = FakeFeishu()
+    s = Settings(news_sources="hn,solidot")
+    news.run_news_digest(s, FakeChat(), feishu, monitor=m)
+    assert any("hn" in n for n in m.notes)  # 失败被记录
+    assert len(feishu.sent) == 1 and "量子计算机" in "\n".join(feishu.sent[0][2])
+
+
+def test_run_digest_all_sources_fail_no_card(monkeypatch):
+    def boom(url):
+        raise news.NannyError("抓取失败:x")
+
+    monkeypatch.setattr(news, "fetch_text", boom)
+    m = FakeMonitor()
+    feishu = FakeFeishu()
+    news.run_news_digest(Settings(), FakeChat(), feishu, monitor=m)
+    assert feishu.sent == []
+    assert any("全部新闻源" in n for n in m.notes)
+
+
+def test_run_digest_llm_failure_omits_overview(monkeypatch):
+    monkeypatch.setattr(news, "fetch_text", lambda url: RSS)
+
+    def _raise(system, user):
+        raise RuntimeError("LLM down")
+
+    chat = FakeChat()
+    chat.chat = _raise
+    feishu = FakeFeishu()
+    news.run_news_digest(Settings(news_sources="solidot", news_max_items=2), chat, feishu)
+    assert len(feishu.sent) == 1
+    assert feishu.sent[0][2][0].startswith("[")  # 综述省略,首行直接是新闻
